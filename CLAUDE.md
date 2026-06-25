@@ -1,0 +1,472 @@
+# CONTEXTE PROJET — Outil d'analyse tactique pré-match tennis
+
+> **Ce fichier est le contexte de référence du projet. Il doit être lu en intégralité avant toute tâche de code.**
+> Dernière mise à jour : juin 2026
+
+---
+
+## TÂCHE EN COURS — J0 : Setup données MCP
+
+**Objectif** : Cloner le repo du Match Charting Project et vérifier que les données se chargent correctement.
+
+### Ce que Claude Code doit faire maintenant
+
+1. **Créer la structure de dossiers du projet** :
+```
+ten/
+├── CLAUDE.md
+├── .gitignore
+├── requirements.txt
+├── data/
+│   ├── raw/                 ← données MCP brutes (gitignorées)
+│   ├── processed/
+│   └── features/
+├── src/
+│   ├── __init__.py
+│   ├── data/
+│   │   ├── __init__.py
+│   │   ├── loader.py        ← SQUELETTE VIDE avec docstrings
+│   │   ├── encoder.py       ← SQUELETTE VIDE avec docstrings
+│   │   └── score_parser.py  ← SQUELETTE VIDE avec docstrings
+│   ├── models/
+│   │   ├── __init__.py
+│   │   ├── markov.py        ← SQUELETTE VIDE avec docstrings
+│   │   ├── importance.py    ← SQUELETTE VIDE avec docstrings
+│   │   ├── shot_quality.py  ← SQUELETTE VIDE avec docstrings
+│   │   └── player_policy.py ← SQUELETTE VIDE avec docstrings
+│   ├── matchup/
+│   │   ├── __init__.py
+│   │   ├── engine.py        ← SQUELETTE VIDE avec docstrings
+│   │   └── report.py        ← SQUELETTE VIDE avec docstrings
+│   └── viz/
+│       ├── __init__.py
+│       ├── heatmaps.py      ← SQUELETTE VIDE avec docstrings
+│       └── charts.py        ← SQUELETTE VIDE avec docstrings
+├── notebooks/
+│   ├── 00_data_exploration.ipynb
+│   ├── 01_markov_model.ipynb
+│   ├── 02_shot_quality.ipynb
+│   └── 03_player_profiles.ipynb
+└── tests/
+    ├── __init__.py
+    └── test_placeholder.py
+```
+
+2. **Cloner le repo MCP dans `data/raw/`** :
+```bash
+git clone https://github.com/JeffSackmann/tennis_MatchChartingProject data/raw/mcp
+```
+> ⚠️ Le MCP ne fournit plus de `charting-m-points.csv` unique : les points sont
+> découpés par décennie (`charting-m-points-to-2009.csv`, `-2010s.csv`,
+> `-2020s.csv`). `scripts/check_data.py` agrège ces fichiers automatiquement ; un
+> `charting-m-points.csv` consolidé peut être généré localement par concaténation
+> (même en-tête sur les 3 fichiers).
+
+3. **Créer `requirements.txt`** avec les dépendances Phase 0 :
+```
+pandas>=2.0
+numpy>=1.24
+scikit-learn>=1.3
+xgboost>=2.0
+matplotlib>=3.7
+seaborn>=0.12
+jupyter>=1.0
+pytest>=7.0
+```
+
+4. **Créer `.gitignore`** :
+```
+data/raw/
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.vscode/
+*.egg-info/
+dist/
+```
+
+5. **Vérification finale** : écrire un script `scripts/check_data.py` qui charge les points hommes du MCP (fichier consolidé ou fichiers découpés par décennie) et affiche `.shape`, les 5 premières lignes, et la liste des colonnes. Lancer ce script pour confirmer que les données sont lisibles.
+
+### Critère de succès J0
+- Structure de dossiers créée ✓
+- Points hommes MCP chargeables sans erreur ✓
+- `python scripts/check_data.py` retourne un shape cohérent (≈ 1,28 M lignes × 14 colonnes brutes) ✓
+
+> **Statut J0 (juin 2026)** : ✅ complété. Volume réel = 1 284 276 points hommes.
+> Le schéma brut compte **14 colonnes** (et non ~25) : les colonnes dérivées
+> (`isAce`, `rallyCount`, `isUnforced`...) ne sont plus pré-calculées et seront
+> extraites en J1 à partir des codes `1st`/`2nd`. Voir §4.
+
+### Règles pour les squelettes de fichiers
+Chaque fichier `.py` squelette doit contenir :
+- Un docstring de module décrivant son rôle dans le pipeline
+- Les imports anticipés (pandas, numpy, etc.)
+- Les signatures de fonctions principales avec leurs docstrings (arguments, returns, description)
+- Le corps des fonctions avec `pass` ou `raise NotImplementedError`
+- Aucune logique implémentée — ce sera fait dans les jalons suivants
+
+---
+
+## 1. VISION ET PROBLÈME À RÉSOUDRE
+
+Le tennis professionnel est un sport de décision. Chaque point est une séquence de choix tactiques pris en fractions de seconde, face à un adversaire spécifique. La préparation pré-match repose aujourd'hui sur l'intuition des coachs et des statistiques descriptives qui disent *ce qui s'est passé*, pas *pourquoi* ni *dans quelle situation précise*.
+
+**Ce projet construit un outil d'analyse pré-match** qui modélise les *patterns de décision situationnels* de chaque joueur professionnel : ce qu'il fait dans telle zone, à tel score, sous telle pression. Ces patterns sont confrontés au profil de l'adversaire pour générer un rapport tactique actionnable.
+
+**Cible commerciale** : joueurs et coachs du top 50 ATP.
+
+**Différenciation clé** par rapport aux outils existants (ATP Tennis IQ, TennisViz) : on ne mesure pas seulement la qualité physique du coup (vitesse, spin, profondeur), mais la **qualité de la décision** — sélection vs exécution. C'est la distinction Shot IQ vs VACC (voir section 5).
+
+---
+
+## 2. STRUCTURE DU RAPPORT PRÉ-MATCH (output produit)
+
+Le livrable final pour chaque matchup X vs Y est structuré en trois blocs :
+
+### Bloc 1 — Profil décisionnel de Y (l'adversaire)
+- Tendances directionnelles de service par score et par côté (Déuce / Avantage)
+- Patterns en échange depuis chaque zone du court
+- Évolution des décisions sous pression (break points, fin de set, tie-break)
+- Format : heatmaps + patterns textuels + clips vidéo associés (phases ultérieures)
+
+### Bloc 2 — Zones d'exploitation
+- Situations où les tendances de Y rencontrent les forces de X
+- Chaque situation est quantifiée avec sa taille d'échantillon
+- Exemples concrets et actionnables
+
+### Bloc 3 — Risques à gérer
+- Situations où X a des faiblesses décisionnelles ou d'exécution
+- Ces faiblesses sont exposées par le style spécifique de Y
+
+---
+
+## 3. ROADMAP ET PHASE ACTUELLE
+
+```
+Phase 0 — POC validation métrique        ← PHASE ACTUELLE
+Phase 1 — POC extraction et encodage
+Phase 2 — MVP matchup
+Phase 3 — Produit commercial
+```
+
+### Phase 0 (actuelle) — Objectif
+**Valider que delta V prédit les issues de points hors-échantillon.**
+
+- Données : Match Charting Project (Jeff Sackmann)
+- Jalon : AUC / log-loss significativement meilleur qu'un baseline score-only
+- Travail : implémenter V(s), calculer SQ_t, entraîner un modèle de prédiction d'issue de point
+
+### Jalons Phase 0 dans l'ordre
+| Jour | Tâche | Fichier principal |
+|------|-------|-------------------|
+| J0 | Setup données MCP + structure projet | `scripts/check_data.py` |
+| J1 | Parser les données brutes MCP | `src/data/loader.py` |
+| J2 | Encoder le score en état de Markov | `src/data/score_parser.py` |
+| J3 | Implémenter V(s) et I(s) | `src/models/markov.py` |
+| J4 | Calculer SQ_t sur un match réel | `src/models/shot_quality.py` |
+| J5 | Validation POC (AUC vs baseline) | `notebooks/02_shot_quality.ipynb` |
+
+---
+
+## 4. SOURCE DE DONNÉES — PHASE 0
+
+### Match Charting Project (Jeff Sackmann)
+- **GitHub** : `JeffSackmann/tennis_MatchChartingProject`
+- **Volume** : 17 000+ matchs annotés coup par coup
+- **Licence** : CC-BY-NC-SA (non-commercial — POC uniquement, ne pas utiliser pour vente)
+- **Fichiers principaux** :
+  - `charting-m-points-{to-2009,2010s,2020s}.csv` — points par point, hommes (découpés par décennie ; consolidables en `charting-m-points.csv`)
+  - `charting-w-points-{to-2009,2010s,2020s}.csv` — points par point, femmes
+  - `charting-m-matches.csv` — métadonnées des matchs, hommes
+  - `charting-w-matches.csv` — métadonnées des matchs, femmes
+  - `charting-m-stats-*.csv` — agrégats match-level
+  - `data_dictionary.txt` — dictionnaire des codes de séquence
+
+### Colonnes du fichier `-points-` (schéma brut réel : 14 colonnes)
+
+| Colonne | Description |
+|---------|-------------|
+| `match_id` | Identifiant unique du match |
+| `Pt` | Numéro du point dans le match (commence à 1) |
+| `Set1 / Set2` | Sets gagnés par Player1 / Player2 jusqu'ici |
+| `Gm1 / Gm2` | Jeux gagnés dans le set actuel |
+| `Pts` | Score du jeu en cours (ex: "30-15") |
+| `Gm#` | Numéro du jeu dans le set |
+| `TbSet` | `1` si le set se décide au tie-break |
+| `Svr` | `1` si Player1 sert, `2` sinon |
+| `1st` | Séquence de codes décrivant le premier service + échange |
+| `2nd` | Séquence de codes pour le deuxième service si applicable |
+| `Notes` | Annotations libres du charter |
+| `PtWinner` | `1` si Player1 gagne le point, `2` sinon |
+
+### Colonnes dérivées (à CALCULER en J1, absentes du CSV brut)
+Ces champs étaient documentés mais ne sont plus pré-calculés dans le MCP actuel.
+Ils doivent être extraits en parsant les codes `1st`/`2nd` (`src/data/encoder.py`)
+ou le score (`src/data/score_parser.py`) :
+
+| Champ dérivé | Source |
+|--------------|--------|
+| `Ret` (retourneur) | déduit de `Svr` |
+| `1stIn` (1er service entré) | présence/forme du code dans `1st` |
+| `isAce`, `isDouble`, `isUnret` | codes d'issue de `1st`/`2nd` |
+| `isRallyWinner`, `isForced`, `isUnforced` | codes d'issue (`#`, `x`, `@`) |
+| `isSvrWinner` | `PtWinner` vs `Svr` |
+| `rallyCount` | longueur de la séquence décodée |
+| `TB?` (point en tie-break) | déduit du score / `TbSet` |
+
+### Format des codes de séquence (colonnes `1st` et `2nd`)
+Les colonnes `1st` et `2nd` contiennent des séquences brutes de codes. Exemples :
+- `4` = ace côté T
+- `6` = double faute
+- `f28@f35n` = service entré + coup droit croisé + revers croisé + filet
+- La notation complète est dans `data/raw/mcp/data_dictionary.txt`
+
+**Codes de direction** (après le type de coup) :
+- `1` = côté coup droit du frappeur
+- `2` = centre
+- `3` = côté revers du frappeur
+- `4`, `5`, `6` = variantes profondes
+
+**Codes de type de coup** :
+- `f` = forehand (coup droit)
+- `b` = backhand (revers)
+- `r` = return
+- `s` = serve
+- `v` = volley
+- `o` = overhead (smash)
+- `u` = lob
+- `z` = drop shot
+
+**Codes d'issue** :
+- `@` = erreur non-forcée
+- `#` = winner
+- `n` = filet
+- `w` = out large
+- `d` = out long
+- `x` = erreur forcée
+
+---
+
+## 5. FONDATIONS SCIENTIFIQUES
+
+### 5.1 Modèle de Markov — Newton & Aslam (2006)
+
+Le score du match est modélisé comme une chaîne de Markov hiérarchique à 4 niveaux :
+```
+Point → Jeu → Set → Match
+```
+
+La win probability à chaque niveau est calculable analytiquement depuis `p_A` et `p_B` (probabilité de gagner un point sur service) :
+
+```
+P(gagner un jeu | p) → P(gagner un set | p) → P(gagner le match | p)
+```
+
+**Référence** : Newton, P.K. & Aslam, K. (2006). *Monte Carlo Tennis*. SIAM Review, 48(4), 722–742.
+
+### 5.2 Non-iid et effets de pression — Klaassen & Magnus (2001)
+
+Les points en tennis ne sont **ni indépendants ni identiquement distribués** (non-iid) :
+- Gagner le point précédent a un effet positif sur le suivant (momentum)
+- Aux points *importants*, le serveur a plus de difficultés
+
+**L'importance d'un point** `I(s)` :
+```
+I(s) = P(gagner le match | gagner le point t) - P(gagner le match | perdre le point t)
+```
+
+**Référence** : Klaassen, F.J.G.M. & Magnus, J.R. (2001). *Are Points in Tennis iid?* JASA 96(454).
+
+### 5.3 Distinction Sélection vs Exécution — Chan & Fearing et al. (2021)
+
+**C'est la valeur ajoutée différenciante du projet.**
+
+```
+SQ_t = Shot_IQ_t + VACC_t
+```
+
+- **Shot_IQ_t** : qualité de la décision tactique
+  ```
+  Shot_IQ_t = V(s | a_optimal) - V(s | a_chosen)
+  ```
+- **VACC_t** : qualité de l'exécution (placement réel vs intention)
+
+**Référence** : Chan, T.C.Y., Fearing, D., Fernandes, C. & Kovalchik, S. (2021). arXiv:2110.01527.
+
+### 5.4 Métriques dérivées — Formules de référence
+
+```python
+# Win Probability
+V(s) = P(gagner le point | état courant s)
+
+# Shot Quality
+SQ_t = V(s_{t+1}) - V(s_t)
+
+# Point Quality
+PQ = max_t V(s_t) - V(s_0)           # pic de domination
+  OU Σ_t γ^(T-t) × SQ_t              # somme pondérée
+
+# Profil décisionnel du joueur
+π_p(a_t | s_t) = P(joueur p choisit action a dans situation s)
+# Estimé par behavioral cloning sur l'historique du joueur
+```
+
+---
+
+## 6. ARCHITECTURE DU SYSTÈME
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                     PIPELINE DE DONNÉES                       │
+│  Données brutes MCP → Standardisation → Encodage situationnel│
+│  (score, zone, type, direction, importance du point)          │
+└─────────────────────────┬───────────────────────────────────┘
+                          │
+           ┌──────────────▼──────────────┐
+           │       MODÈLE DE VALEUR       │
+           │  V(s) = P(gagner | état s)   │
+           │  Chaîne de Markov            │
+           └──────────────┬──────────────┘
+                          │
+      ┌───────────────────┴──────────────────┐
+      ▼                                       ▼
+┌──────────────────┐               ┌──────────────────┐
+│  MODÈLE JOUEUR X │               │  MODÈLE JOUEUR Y │
+│  π_X(a_t | s_t)  │               │  π_Y(a_t | s_t)  │
+└────────┬─────────┘               └────────┬─────────┘
+         └──────────────┬───────────────────┘
+                        ▼
+              ┌──────────────────┐
+              │  MOTEUR MATCHUP  │
+              └────────┬─────────┘
+                       ▼
+         ┌─────────────────────────┐
+         │   GÉNÉRATEUR RAPPORT    │
+         │  Blocs 1, 2, 3          │
+         └─────────────────────────┘
+```
+
+---
+
+## 7. GRILLE TACTIQUE DU COURT
+
+```
+Origine : Centre géométrique du court
+Axe x   : Largeur (positif = côté déuce pour droitier)
+Axe y   : Longueur (positif = fond de court du joueur frappeur)
+```
+
+### Zones de jeu (17 zones par demi-court)
+
+| Profondeur | Z1 (CD large) | Z2 (CD mil.) | Z3 (Centre) | Z4 (Rv mil.) | Z5 (Rv large) |
+|-----------|--------------|-------------|------------|-------------|--------------|
+| **D+** (montée) | 1+ | 2+ | 3+ | 4+ | 5+ |
+| **D1** (< 6.4m filet) | 11 | 12 | 13 | 14 | 15 |
+| **D2** (milieu) | 21 | 22 | 23 | 24 | 25 |
+| **D3** (< 1m fond) | 31 | 32 | 33 | 34 | 35 |
+| **D0** (derrière fond) | 01 | 02 | 03 | 04 | 05 |
+
+### Zones de service
+
+| Côté | T (centre) | B (corps) | W (large) |
+|------|-----------|----------|----------|
+| Déuce | T_D | B_D | W_D |
+| Avantage | T_A | B_A | W_A |
+
+---
+
+## 8. DONNÉES DISPONIBLES PAR PHASE
+
+### Phase 0 — MCP (disponible maintenant)
+✅ Type de coup (partiel via codes)
+✅ Direction du coup
+✅ Profondeur (zones grossières)
+✅ Issue du coup (ace, winner, faute forcée/non-forcée, double faute)
+✅ Score complet (Set, Jeu, Point, Déuce/Avantage, TB)
+✅ Serveur / Retourneur
+✅ Longueur de l'échange (rallyCount)
+✅ Serve & volley flag
+
+### Phase 1-2 — Données tracking (à sourcer)
+⏳ Position joueurs en coordonnées métriques (x, y)
+⏳ Zone d'atterrissage précise de la balle
+⏳ Vitesse de balle
+
+### Non faisable actuellement
+❌ Spin (rpm + axe)
+❌ Vitesse 3D précise depuis broadcast
+❌ Données biomécaniques
+
+---
+
+## 9. CONVENTIONS DE CODE
+
+### Langue
+- **Commentaires** : français
+- **Noms de variables / fonctions** : anglais
+- **Métriques** : notation du projet (V, SQ, PQ, Shot_IQ, VACC, pi_p)
+
+### Nommage
+```python
+# Bon
+win_probability = compute_V(state)
+shot_quality = delta_V(state_before, state_after)
+player_policy = pi_p(player_id, state)
+
+# Mauvais
+wp = calc(s)
+sq = dv(s1, s2)
+```
+
+### Structure des états
+```python
+state = {
+    "set1": int,          # sets gagnés par Player1
+    "set2": int,          # sets gagnés par Player2
+    "gm1": int,           # jeux gagnés dans le set actuel
+    "gm2": int,
+    "pts": str,           # "30-15", "Deuce", "Ad-40"
+    "server": int,        # 1 ou 2
+    "is_tiebreak": bool,
+    "rally_index": int,   # numéro du coup (0 = service)
+    "phase": str,         # "serve", "return", "rally"
+    # Optionnel :
+    "zone_striker": str,
+    "zone_opponent": str,
+    "shot_type": str,     # f, b, r, s, v, o, u, z
+}
+```
+
+### Structure d'une action
+```python
+action = {
+    "shot_type": str,     # f, b, r, s, v, o, u, z
+    "direction": int,     # 1 (CD), 2 (centre), 3 (revers)
+    "depth": str,         # D1, D2, D3
+    "target_zone": str,
+}
+```
+
+---
+
+## 10. POINTS D'ATTENTION CRITIQUES
+
+- **Licence CC-BY-NC-SA** : données MCP non-commerciales. Ne jamais utiliser pour vente.
+- **Player1 = premier serveur** : toujours celui qui a servi en premier, pas forcément le gagnant.
+- **Codes de séquence** : colonnes `1st` et `2nd` complexes — lire `data/raw/mcp/data_dictionary.txt` avant parsing.
+- **Données manquantes** : toujours vérifier `pd.isnull()` avant agrégation.
+- **Biais MCP** : biais vers grands tournois et joueurs populaires (annotations volontaires).
+- **Score Deuce** : gérer correctement Deuce / Ad-In / Ad-Out dans le modèle de Markov.
+
+---
+
+## 11. RÉFÉRENCES SCIENTIFIQUES
+
+| Référence | Usage |
+|-----------|-------|
+| Newton & Aslam (2006). *Monte Carlo Tennis.* SIAM Review 48(4). | V(s), chaîne de Markov |
+| Klaassen & Magnus (2001). *Are Points in Tennis iid?* JASA 96(454). | I(s), effets de pression |
+| Chan, Fearing, Fernandes & Kovalchik (2021). arXiv:2110.01527. | Shot IQ vs VACC |
+| Kovalchik et al. (2020). *Space-Time VON CRAMM.* Zelus Analytics. | SQ_t, trajectoires |
+| Sackmann, J. *Match Charting Project.* github.com/JeffSackmann | Source données Phase 0 |
