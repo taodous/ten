@@ -108,13 +108,13 @@ Confronte X et Y pour produire le matériau des Blocs 2 et 3.
 - **Critère de succès** : listes ordonnées exploit/risques chiffrées avec n. ✅
       *(Alcaraz vs Djokovic : exploit = 2e service body de Djokovic ; risque = body d'Alcaraz.)*
 
-### J13 — Générateur de rapport 3 blocs — `src/matchup/report.py`
-- [ ] Assembler **Bloc 1** (profil décisionnel de Y), **Bloc 2**, **Bloc 3** en sortie
-      structurée (markdown + données sous-jacentes).
-- [ ] Patterns textuels **actionnables** ; chaque assertion sourcée (métrique + n).
-- [ ] Tests unitaires (structure du rapport, présence des 3 blocs, sourcing).
-- **Critère de succès** : rapport 3 blocs généré pour (X, Y), lisible et entièrement
-      sourcé.
+### J13 — Générateur de rapport 3 blocs — `src/matchup/report.py` ✅
+- [x] **Bloc 1** (profil de Y : service/retour/pression), **Bloc 2**, **Bloc 3** en markdown
+      (`render_opponent_profile`, `render_exploitation`, `render_risks`, `render_report`).
+- [x] Patterns textuels **actionnables** ; chaque assertion sourcée (métrique + n).
+- [x] Tests unitaires (5 : helpers, structure 3 blocs, sourcing, cas sans opportunité).
+- **Critère de succès** : rapport 3 blocs lisible et entièrement sourcé. ✅
+      *(Alcaraz vs Djokovic : Bloc 2 « attaquer 2e service body 49% vs 41% +8.1 pts ».)*
 
 ### J14 — Visualisations — `src/viz/heatmaps.py`, `src/viz/charts.py`
 - [ ] Heatmaps directions de service par côté (Deuce/Avantage) ; barres de patterns
@@ -176,3 +176,6 @@ _(Les jalons cochés sont datés ici au fil de l'eau.)_
 - 2026-06-26 — **J12 complété** : moteur matchup (`engine.py` : `build_matchup`,
   `find_exploitation_zones`/`find_risk_zones`, `_pressure_fragility`). Impact = freq × edge.
   Validé Alcaraz vs Djokovic (exploit = 2e service body ; risque = body). 6 tests verts (109 au total).
+- 2026-06-26 — **J13 complété** : générateur de rapport 3 blocs (`report.py` : `generate_report`,
+  `render_opponent_profile`/`render_exploitation`/`render_risks`). Markdown sourcé (métrique + n),
+  ASCII-robuste. Validé Alcaraz vs Djokovic. 5 tests verts (114 au total).

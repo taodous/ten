@@ -297,7 +297,7 @@ le rapport pré-match 3 blocs (§2), fondé sur les briques Phase 1.
 |------|-------|-------------------|--------|
 | J11 | Modèle joueur agrégé `PlayerModel` (tendances, valeurs, Shot_IQ/VACC) | `src/models/player_model.py` | ✅ |
 | J12 | Moteur matchup (zones d'exploitation, risques) | `src/matchup/engine.py` | ✅ |
-| J13 | Générateur de rapport 3 blocs | `src/matchup/report.py` | ⏳ |
+| J13 | Générateur de rapport 3 blocs | `src/matchup/report.py` | ✅ |
 | J14 | Visualisations (heatmaps service, patterns, pression) | `src/viz/heatmaps.py`, `charts.py` | ⏳ |
 | J15 | Démo matchup bout-en-bout (MVP) | `notebooks/04_matchup_report.ipynb` | ⏳ |
 
@@ -326,6 +326,15 @@ le rapport pré-match 3 blocs (§2), fondé sur les briques Phase 1.
 >   (Djokovic edge +0.091). Insights tennistiquement justes. 6 tests verts (109 au total).
 > - ⚠️ Choix : une « tendance » est mesurée par la fréquence de direction (pas seulement le top) ;
 >   l'opportunité vient d'un edge>0, pas de la simple prévisibilité.
+
+> **Statut J13 (juin 2026)** : ✅ complété.
+> - `report.py` : `generate_report`/`render_report` assemblent le rapport markdown 3 blocs ;
+>   `render_opponent_profile` (Bloc 1 : service/retour/pression de Y), `render_exploitation`
+>   (Bloc 2), `render_risks` (Bloc 3 + fragilité pression). Chaque assertion sourcée (métrique + n).
+> - **Validation** (Alcaraz vs Djokovic) : rapport lisible — Bloc 2 « attaquer le 2e service
+>   body de Djokovic (49% vs 41%, +8.1 pts, n=1009) » ; Bloc 3 « éviter de servir body
+>   (Djokovic +9.1 pts) ». 5 tests verts (114 au total).
+> - Sortie ASCII-robuste (pas d'emoji/flèches Unicode) pour tout consommateur.
 
 > **Statut J6 (juin 2026)** : ✅ complété.
 > - `player_policy.py` : `attach_player_identity` (jointure métadonnées, dédoublonnage
