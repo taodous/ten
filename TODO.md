@@ -27,15 +27,17 @@ Premier livrable sur données MCP existantes (pas de tracking requis).
       (Deuce/Avantage × T/corps/large) + table de patterns en échange, avec n. ✅
       *(validé sur Federer : ad-court 1er service 53% wide / 40% T ; revers 45% croisé.)*
 
-### J7 — Politique décisionnelle `π_p(a|s)` par behavioral cloning
-- [ ] Définir l'espace d'états `s` (score + zone + phase) et d'actions `a`
-      (type/direction/profondeur) — réutiliser `encode_action` de `encoder.py`.
-- [ ] Entraîner `π_p` par behavioral cloning sur l'historique de chaque joueur.
-- [ ] Gérer la rareté de données (lissage / repli sur une politique de population).
-- [ ] Validation hors-échantillon : log-loss de `π_p` vs politique de population.
-- [ ] Tests unitaires + intégration au notebook `03`.
+### J7 — Politique décisionnelle `π_p(a|s)` par behavioral cloning ✅
+- [x] Définir l'espace d'états `s` (contexte : côté/balle de service, type de coup)
+      et d'actions `a` (direction) — `serve_decisions` / `rally_decisions`.
+- [x] Entraîner `π_p` par behavioral cloning sur l'historique de chaque joueur (`BCPolicy`).
+- [x] Gérer la rareté (lissage de Dirichlet vers la policy de population, force `alpha`).
+- [x] Validation hors-échantillon : log-loss de `π_p` vs population (`evaluate_player_policy`).
+- [x] Tests unitaires (7) + intégration au notebook `03` (sections 7→10).
 - **Critère de succès** : `π_p` prédit l'action choisie mieux que la baseline de
-      population, hors-échantillon, sur ≥ 1 joueur à fort volume.
+      population, hors-échantillon, sur ≥ 1 joueur à fort volume. ✅
+      *(atteint sur TOUS les joueurs testés : service Nadal +0.076 / Djokovic +0.031 ;
+      échange Nadal +0.094 de gain log-loss.)*
 
 ### J8 — Sourcing et intégration de données de tracking
 - [ ] Identifier une source de coordonnées (x, y) / zones d'atterrissage exploitable.
@@ -74,3 +76,7 @@ _(Les jalons cochés sont datés ici au fil de l'eau.)_
   Service par côté/balle + patterns d'échange avec effectifs ; 9 tests verts (79 au
   total) ; notebook `03_player_profiles.ipynb` exécutable. Squelettes `fit_policy`/
   `PlayerPolicy` conservés pour J7.
+- 2026-06-26 — **J7 complété** : policy `π_p(a|s)` par behavioral cloning (`BCPolicy`,
+  lissage vers population, `evaluate_player_policy`). Validée OOS : `π_p` bat la
+  population pour tous les joueurs testés (service & échange). 7 tests verts (86 au
+  total) ; notebook `03` étendu (sections 7→10).

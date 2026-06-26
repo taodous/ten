@@ -303,44 +303,288 @@ def build_profile(
 
 
 # --------------------------------------------------------------------------
-# J7 — Policy π_p(a | s) par behavioral cloning (squelette, jalon suivant)
+# J7 — Policy π_p(a | s) par behavioral cloning
 # --------------------------------------------------------------------------
+#
+# π_p(a | s) = P(le joueur p choisit l'action a dans la situation s), estimée par
+# clonage du comportement (behavioral cloning) sur l'historique du joueur. Deux
+# difficultés traitées :
+#   1. RARETÉ — un joueur a peu d'observations dans certains contextes. On lisse
+#      la distribution du joueur vers une PRIORI (politique de population) avec
+#      une force `alpha` (pseudo-effectifs) : priori de Dirichlet à mesure de base
+#      = population. Beaucoup de données → fréquences du joueur ; peu → population.
+#   2. CONTEXTES INCONNUS — une situation jamais vue retombe sur la priori.
+#
+# Lissage (par contexte c, action a) :
+#   population : p_pop(a|c) = (n_c(a) + beta·m(a)) / (N_c + beta),  m = marginale (Laplace)
+#   joueur     : p_pl(a|c)  = (n_c^p(a) + alpha·p_pop(a|c)) / (N_c^p + alpha)
+# Toutes les probabilités sont strictement positives (log-loss bien définie).
 
-def fit_policy(player_actions: pd.DataFrame) -> "PlayerPolicy":
-    """Apprend la policy d'un joueur par behavioral cloning.
+# Vocabulaires d'actions par type de décision (ordre canonique).
+SERVE_DIR_VOCAB = ("wide", "body", "t")
+RALLY_DIR_VOCAB = ("fh_side", "middle", "bh_side")
+
+
+def serve_decisions(shots: pd.DataFrame) -> pd.DataFrame:
+    """Extrait les décisions de DIRECTION DE SERVICE (paires contexte/action).
 
     Args:
-        player_actions: DataFrame des paires (état, action) observées pour le
-            joueur.
+        shots: table de coups (`build_shot_table`).
 
     Returns:
-        Objet `PlayerPolicy` entraîné.
+        DataFrame : match_id, hitter, contexte (serve_side, serve_num),
+        action (direction ∈ SERVE_DIR_VOCAB). Les services de direction inconnue
+        sont écartés.
     """
-    raise NotImplementedError
+    s = shots[(shots["shot_index"] == 0) & shots["direction"].isin(SERVE_DIR_VOCAB)]
+    return s[["match_id", "hitter", "serve_side", "serve_num", "direction"]].copy()
 
 
-class PlayerPolicy:
-    """Policy décisionnelle d'un joueur estimée sur son historique.
+def rally_decisions(shots: pd.DataFrame) -> pd.DataFrame:
+    """Extrait les décisions de DIRECTION EN ÉCHANGE (coups de fond).
 
-    Encapsule π_p(a | s) et permet d'interroger la distribution d'actions du
-    joueur dans une situation donnée.
+    Args:
+        shots: table de coups (`build_shot_table`).
+
+    Returns:
+        DataFrame : match_id, hitter, contexte (shot_type), action
+        (direction ∈ RALLY_DIR_VOCAB). Coups de fond uniquement (CD / revers).
+    """
+    r = shots[
+        (shots["shot_index"] >= 2)
+        & shots["shot_type"].isin(["forehand", "backhand"])
+        & shots["direction"].isin(RALLY_DIR_VOCAB)
+    ]
+    return r[["match_id", "hitter", "shot_type", "direction"]].copy()
+
+
+class BCPolicy:
+    """Policy décisionnelle π(a | contexte) apprise par behavioral cloning.
+
+    Estime une distribution d'actions par contexte, lissée vers une priori
+    (population, ou marginale par défaut). Sert aussi bien de politique de
+    population que de politique joueur (selon les `events` d'entraînement et la
+    priori fournie à `fit`).
     """
 
-    def __init__(self, player_id: str) -> None:
-        """Initialise une policy vide pour un joueur.
+    def __init__(
+        self,
+        context_cols: list[str],
+        action_col: str,
+        actions: tuple[str, ...],
+        alpha: float = 10.0,
+    ) -> None:
+        """Initialise une policy non entraînée.
 
         Args:
-            player_id: identifiant du joueur (nom canonique MCP).
+            context_cols: colonnes définissant le contexte s.
+            action_col: colonne de l'action a.
+            actions: vocabulaire ordonné des actions possibles.
+            alpha: force de lissage (pseudo-effectifs) vers la priori.
         """
-        raise NotImplementedError
+        self.context_cols = list(context_cols)
+        self.action_col = action_col
+        self.actions = list(actions)
+        self.alpha = float(alpha)
+        self._idx = {a: i for i, a in enumerate(self.actions)}
+        self.marginal_: np.ndarray | None = None
+        self.context_: dict[tuple, np.ndarray] = {}
+        self.prior_: "BCPolicy | None" = None
+
+    def fit(self, events: pd.DataFrame, prior: "BCPolicy | None" = None) -> "BCPolicy":
+        """Entraîne la policy sur des paires (contexte, action).
+
+        Args:
+            events: DataFrame des décisions observées (colonnes `context_cols`
+                et `action_col`).
+            prior: politique de référence (population) servant de mesure de base
+                au lissage ; si None, la marginale lissée (Laplace) est utilisée.
+
+        Returns:
+            La policy entraînée (`self`).
+        """
+        self.prior_ = prior
+        k = len(self.actions)
+
+        # Marginale (Laplace) — toujours strictement positive.
+        counts = np.ones(k)
+        for a, n in events[self.action_col].value_counts().items():
+            if a in self._idx:
+                counts[self._idx[a]] += n
+        self.marginal_ = counts / counts.sum()
+
+        # Distribution lissée par contexte.
+        self.context_ = {}
+        if len(events):
+            for ctx, series in events.groupby(self.context_cols, dropna=False)[self.action_col]:
+                ctx = ctx if isinstance(ctx, tuple) else (ctx,)
+                n = np.zeros(k)
+                for a, c in series.value_counts().items():
+                    if a in self._idx:
+                        n[self._idx[a]] += c
+                base = self._prior_dist(ctx)
+                self.context_[ctx] = (n + self.alpha * base) / (n.sum() + self.alpha)
+        return self
+
+    def _prior_dist(self, ctx: tuple) -> np.ndarray:
+        """Distribution a priori pour un contexte (population ou marginale)."""
+        if self.prior_ is None:
+            return self.marginal_
+        return self.prior_.proba_vec(ctx)
+
+    def proba_vec(self, ctx: tuple) -> np.ndarray:
+        """Vecteur de probabilités d'actions pour un contexte (ordre `actions`)."""
+        if ctx in self.context_:
+            return self.context_[ctx]
+        return self._prior_dist(ctx)  # contexte inconnu -> priori
 
     def action_distribution(self, state: dict) -> dict:
-        """Retourne la distribution de probabilité des actions dans un état.
+        """Distribution {action: probabilité} dans une situation donnée.
 
         Args:
-            state: état de Markov / situationnel (CLAUDE.md §9).
+            state: dict situationnel contenant au moins les clés `context_cols`.
 
         Returns:
             Dictionnaire {action: probabilité} sommant à 1.
         """
-        raise NotImplementedError
+        ctx = tuple(state[c] for c in self.context_cols)
+        return dict(zip(self.actions, self.proba_vec(ctx)))
+
+    def chosen_proba(self, events: pd.DataFrame) -> np.ndarray:
+        """Probabilité attribuée à l'action RÉELLEMENT choisie de chaque ligne.
+
+        Args:
+            events: décisions observées (contexte + action).
+
+        Returns:
+            Tableau des probabilités de l'action choisie (lignes à action hors
+            vocabulaire écartées).
+        """
+        a_idx = events[self.action_col].map(self._idx)
+        keep = a_idx.notna().to_numpy()
+        ev = events[keep]
+        a_idx = a_idx[keep].astype(int).to_numpy()
+        if len(ev) == 0:
+            return np.array([])
+        ctxs = list(zip(*[ev[c].to_numpy() for c in self.context_cols]))
+        cache: dict[tuple, np.ndarray] = {}
+        probs = np.empty(len(ev))
+        for i, ctx in enumerate(ctxs):
+            v = cache.get(ctx)
+            if v is None:
+                v = self.proba_vec(ctx)
+                cache[ctx] = v
+            probs[i] = v[a_idx[i]]
+        return probs
+
+    def log_loss(self, events: pd.DataFrame) -> float:
+        """Log-loss moyenne de la policy sur un ensemble de décisions.
+
+        Args:
+            events: décisions observées (contexte + action).
+
+        Returns:
+            Moyenne de -log p(action choisie | contexte) ; NaN si aucune décision.
+        """
+        p = self.chosen_proba(events)
+        if len(p) == 0:
+            return float("nan")
+        return float(-np.mean(np.log(np.clip(p, 1e-12, 1.0))))
+
+
+def fit_population_policy(
+    events: pd.DataFrame,
+    context_cols: list[str],
+    action_col: str,
+    actions: tuple[str, ...],
+    alpha: float = 10.0,
+) -> BCPolicy:
+    """Apprend la policy de POPULATION (tous joueurs confondus).
+
+    Args:
+        events: décisions de tous les joueurs.
+        context_cols: colonnes de contexte.
+        action_col: colonne d'action.
+        actions: vocabulaire d'actions.
+        alpha: lissage vers la marginale.
+
+    Returns:
+        Policy de population entraînée.
+    """
+    return BCPolicy(context_cols, action_col, actions, alpha).fit(events, prior=None)
+
+
+def fit_policy(
+    events: pd.DataFrame,
+    population: BCPolicy,
+    alpha: float = 10.0,
+) -> BCPolicy:
+    """Apprend la policy d'un joueur, lissée vers la policy de population.
+
+    Args:
+        events: décisions du joueur (déjà filtrées sur `hitter`).
+        population: policy de population (priori du lissage).
+        alpha: force du lissage vers la population.
+
+    Returns:
+        Policy joueur π_p entraînée.
+    """
+    pol = BCPolicy(population.context_cols, population.action_col, population.actions, alpha)
+    return pol.fit(events, prior=population)
+
+
+def evaluate_player_policy(
+    decisions: pd.DataFrame,
+    player: str,
+    actions: tuple[str, ...],
+    context_cols: list[str],
+    action_col: str = "direction",
+    alpha: float = 10.0,
+    test_frac: float = 0.25,
+    seed: int = 42,
+) -> dict:
+    """Valide π_p hors-échantillon contre la policy de population (split par match).
+
+    Protocole anti-fuite : les matchs sont scindés train/test ; la population est
+    estimée sur le train (tous joueurs), la policy joueur sur le train du joueur,
+    et les deux sont évaluées sur les décisions TEST du joueur.
+
+    Args:
+        decisions: table de décisions (`serve_decisions` / `rally_decisions`),
+            avec `match_id`, `hitter`, `context_cols`, `action_col`.
+        player: joueur à valider.
+        actions: vocabulaire d'actions.
+        context_cols: colonnes de contexte.
+        action_col: colonne d'action.
+        alpha: force de lissage.
+        test_frac: proportion de matchs en test.
+        seed: graine du split.
+
+    Returns:
+        Dict : player, n_train, n_test, logloss_population, logloss_player, gain
+        (= logloss_population - logloss_player ; positif = π_p meilleure).
+    """
+    rng = np.random.RandomState(seed)
+    mids = np.array(decisions["match_id"].dropna().unique(), dtype=object)
+    rng.shuffle(mids)
+    cut = int((1.0 - test_frac) * len(mids))
+    train_ids, test_ids = set(mids[:cut]), set(mids[cut:])
+
+    train = decisions[decisions["match_id"].isin(train_ids)]
+    test_player = decisions[
+        decisions["match_id"].isin(test_ids) & (decisions["hitter"] == player)
+    ]
+
+    population = fit_population_policy(train, context_cols, action_col, actions, alpha)
+    player_pol = fit_policy(train[train["hitter"] == player], population, alpha)
+
+    ll_pop = population.log_loss(test_player)
+    ll_pl = player_pol.log_loss(test_player)
+    return {
+        "player": player,
+        "n_train": int((train["hitter"] == player).sum()),
+        "n_test": len(test_player),
+        "logloss_population": ll_pop,
+        "logloss_player": ll_pl,
+        "gain": (ll_pop - ll_pl) if (ll_pop == ll_pop and ll_pl == ll_pl) else float("nan"),
+    }

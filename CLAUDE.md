@@ -234,7 +234,7 @@ au modèle de *joueur* (policies `pi_p`), puis poser Shot_IQ/VACC avec tracking.
 | Jour | Tâche | Fichier principal | Statut |
 |------|-------|-------------------|--------|
 | J6 | Profils situationnels agrégés (service par côté, patterns échange) | `src/models/player_policy.py` | ✅ |
-| J7 | Policy `pi_p(a\|s)` par behavioral cloning | `src/models/player_policy.py` | ⏳ |
+| J7 | Policy `pi_p(a\|s)` par behavioral cloning | `src/models/player_policy.py` | ✅ |
 | J8 | Sourcing/intégration données tracking (x, y) | (à créer) | ⏳ |
 | J9 | Estimation du découpage Shot_IQ / VACC | `src/models/shot_quality.py` | ⏳ |
 
@@ -250,6 +250,22 @@ au modèle de *joueur* (policies `pi_p`), puis poser Shot_IQ/VACC avec tracking.
 > - ⚠️ Limite Phase 1 (sans tracking) : direction visée connue, pas la zone d'origine ;
 >   patterns d'échange approximés par la sélection type × direction. Squelettes
 >   `fit_policy`/`PlayerPolicy` conservés pour J7.
+
+> **Statut J7 (juin 2026)** : ✅ complété.
+> - `player_policy.py` : `BCPolicy` (behavioral cloning, lissage de Dirichlet vers une
+>   priori), `serve_decisions`/`rally_decisions` (paires contexte/action),
+>   `fit_population_policy`, `fit_policy` (joueur lissé vers la population),
+>   `evaluate_player_policy` (validation OOS, split par match).
+> - **Lissage** : `pi_p(a|c) = (n_c^p(a) + alpha·p_pop(a|c)) / (N_c^p + alpha)` ;
+>   `p_pop` lui-même lissé vers la marginale (Laplace) → probabilités > 0, log-loss définie.
+> - **Validation OOS** (direction de service, split par match) : `pi_p` bat la policy de
+>   population pour TOUS les joueurs à fort volume testés. Gain log-loss : Nadal +0.076,
+>   Djokovic +0.031, Sinner +0.028, Hurkacz +0.021, Federer +0.010 ; en échange (direction
+>   CD/revers) Nadal +0.094. Le critère « pi_p > baseline population OOS » est atteint.
+> - 7 tests verts (86 au total) ; notebook `03_player_profiles.ipynb` étendu (sections 7→10),
+>   exécutable de bout en bout.
+> - ⚠️ Décisions modélisées = direction de service et direction des coups de fond ; l'espace
+>   d'action (profondeur, type) et le contexte (pression, zone d'origine) s'enrichiront en J8+.
 
 ---
 

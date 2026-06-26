@@ -126,3 +126,99 @@ def test_build_profile_counts():
     assert prof.n_serves == 2          # Pt1 + Pt2
     assert prof.n_rally_shots == 1     # un revers d'échange
     assert not prof.serve.empty and not prof.rally.empty
+
+
+# --- J7 : extraction des décisions -----------------------------------------
+
+def test_serve_decisions_drops_unknown_direction():
+    shots = pd.DataFrame(
+        {
+            "match_id": ["m"] * 3,
+            "shot_index": [0, 0, 2],
+            "hitter": ["A", "A", "A"],
+            "shot_type": ["serve", "serve", "forehand"],
+            "direction": ["wide", "unknown", "fh_side"],
+            "serve_side": ["deuce", "ad", "deuce"],
+            "serve_num": ["1st", "1st", "1st"],
+        }
+    )
+    dec = pp.serve_decisions(shots)
+    assert list(dec["direction"]) == ["wide"]   # service inconnu + non-service exclus
+
+
+def test_rally_decisions_excludes_serve_and_return():
+    shots = pd.DataFrame(
+        {
+            "match_id": ["m"] * 4,
+            "shot_index": [0, 1, 2, 3],
+            "hitter": ["A", "B", "A", "B"],
+            "shot_type": ["serve", "forehand", "backhand", "forehand"],
+            "direction": ["t", "fh_side", "bh_side", "middle"],
+        }
+    )
+    dec = pp.rally_decisions(shots)
+    # Service (index 0) et retour (index 1) exclus : restent le revers de A et
+    # le coup droit de B (index 2 et 3).
+    assert len(dec) == 2
+    assert set(zip(dec["hitter"], dec["shot_type"])) == {("A", "backhand"), ("B", "forehand")}
+
+
+# --- J7 : BCPolicy (lissage, distribution) ---------------------------------
+
+def _ctx_events(ctx_action_pairs):
+    return pd.DataFrame(ctx_action_pairs, columns=["ctx", "a"])
+
+
+def test_proba_is_distribution_and_positive():
+    events = _ctx_events([("d", "wide")] * 10 + [("d", "t")] * 5)
+    pol = pp.fit_population_policy(events, ["ctx"], "a", pp.SERVE_DIR_VOCAB, alpha=5.0)
+    dist = pol.action_distribution({"ctx": "d"})
+    assert abs(sum(dist.values()) - 1.0) < 1e-12
+    assert all(v > 0 for v in dist.values())          # lissage -> strictement positif
+    assert dist["wide"] > dist["t"] > dist["body"]    # respecte les fréquences
+
+
+def test_unknown_context_falls_back_to_prior():
+    events = _ctx_events([("d", "wide")] * 10)
+    pol = pp.fit_population_policy(events, ["ctx"], "a", pp.SERVE_DIR_VOCAB, alpha=5.0)
+    import numpy as np
+    # Contexte jamais vu -> marginale (priori de la population).
+    assert np.allclose(pol.proba_vec(("zzz",)), pol.marginal_)
+
+
+def test_large_alpha_pulls_player_toward_population():
+    import numpy as np
+    pop_events = _ctx_events([("d", "wide")] * 50 + [("d", "t")] * 50)
+    population = pp.fit_population_policy(pop_events, ["ctx"], "a", pp.SERVE_DIR_VOCAB, alpha=2.0)
+    alice = _ctx_events([("d", "wide")] * 20)
+    strong = pp.fit_policy(alice, population, alpha=10_000.0)
+    # Avec un lissage très fort, la policy joueur colle à la population.
+    assert np.allclose(strong.proba_vec(("d",)), population.proba_vec(("d",)), atol=1e-3)
+
+
+def test_player_policy_beats_population_when_behavior_differs():
+    # Population : 50/50 wide/t en deuce. Alice : toujours wide.
+    pop_events = _ctx_events([("d", "wide")] * 100 + [("d", "t")] * 100)
+    population = pp.fit_population_policy(pop_events, ["ctx"], "a", pp.SERVE_DIR_VOCAB, alpha=5.0)
+    alice_train = _ctx_events([("d", "wide")] * 80)
+    alice = pp.fit_policy(alice_train, population, alpha=5.0)
+
+    test = _ctx_events([("d", "wide")] * 20)
+    assert alice.log_loss(test) < population.log_loss(test)   # π_p mieux calibrée
+
+
+def test_evaluate_player_policy_structure_and_gain():
+    # 8 matchs : Alice joue toujours "wide" en deuce ; Bob fait 50/50.
+    rows = []
+    for mid in range(8):
+        rows += [{"match_id": f"m{mid}", "hitter": "Alice", "ctx": "d", "a": "wide"}] * 6
+        rows += [{"match_id": f"m{mid}", "hitter": "Bob", "ctx": "d", "a": "wide"}] * 3
+        rows += [{"match_id": f"m{mid}", "hitter": "Bob", "ctx": "d", "a": "t"}] * 3
+    dec = pd.DataFrame(rows)
+    res = pp.evaluate_player_policy(
+        dec, "Alice", pp.SERVE_DIR_VOCAB, ["ctx"], action_col="a", alpha=5.0
+    )
+    for key in ("player", "n_train", "n_test", "logloss_population", "logloss_player", "gain"):
+        assert key in res
+    assert res["n_test"] > 0
+    assert res["gain"] > 0                                   # Alice plus prévisible que la population
