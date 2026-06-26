@@ -1,0 +1,481 @@
+================================================================================
+  TEN — OUTIL D'ANALYSE TACTIQUE PRE-MATCH TENNIS
+  RAPPORT D'ETAT DU PROJET — Phase 0 (POC validation metrique)
+  Date : 26 juin 2026   |   Branche : main   |   Dernier commit : 0015070
+================================================================================
+
+Ce fichier resume tout le travail realise des jalons J0 a J5, l'etat actuel du
+code, et explique comment tester/manipuler le projet pour se l'approprier.
+
+Lecture rapide : sections 1 (vue d'ensemble), 7 (comment tester), 8 (par ou
+commencer pour comprendre le code).
+
+
+================================================================================
+1. VUE D'ENSEMBLE — CE QUI EXISTE AUJOURD'HUI
+================================================================================
+
+OBJECTIF DU PROJET
+  Modeliser les patterns de decision situationnels des joueurs pro (ce qu'ils
+  font a tel score, dans telle zone, sous telle pression) et confronter deux
+  profils pour produire un rapport tactique pre-match X vs Y.
+
+OBJECTIF DE LA PHASE 0 (celle qui est terminee)
+  Valider une seule chose : la metrique de valeur "delta V" predit-elle les
+  issues de points HORS-ECHANTILLON mieux qu'un baseline base sur le score seul ?
+  -> Reponse obtenue : OUI (voir section 6, resultats J5).
+
+PIPELINE COMPLET, BOUT-EN-BOUT, OPERATIONNEL :
+
+  Donnees brutes MCP                  (1 284 276 points hommes, 14 colonnes)
+        |  loader.py
+        v
+  Parsing + encodage des coups        (encoder.py : decode "f28@", aces, fautes)
+        |
+        v
+  Encodage du score -> etat Markov    (score_parser.py : Deuce/Ad, tie-breaks)
+        |
+        v
+  Modele de valeur V(s) et I(s)       (markov.py : P(gagner le match), importance)
+        |
+        v
+  Shot Quality SQ_t                   (shot_quality.py : valeur ajoutee d'un coup)
+        |
+        v
+  Validation hors-echantillon         (notebook 02 : AUC/log-loss vs baseline)
+
+ETAT GLOBAL
+  - 70 tests unitaires, TOUS VERTS (pytest).
+  - 3 notebooks executables de bout en bout (00, 01, 02).
+  - ~1 600 lignes de code source commente (francais), conventions respectees.
+  - Tous les jalons J0->J5 commites et pousses sur origin/main.
+
+  JALON  | LIVRABLE PRINCIPAL              | STATUT
+  -------|--------------------------------|--------
+  J0     | scripts/check_data.py          |  OK
+  J1     | src/data/loader.py + encoder.py|  OK
+  J2     | src/data/score_parser.py       |  OK
+  J3     | src/models/markov.py           |  OK
+  J4     | src/models/shot_quality.py     |  OK
+  J5     | notebooks/02_shot_quality.ipynb|  OK  -> PHASE 0 VALIDEE
+
+
+================================================================================
+2. STRUCTURE DU PROJET
+================================================================================
+
+ten/
+├── CLAUDE.md                  Contexte de reference du projet (a lire en 1er)
+├── report.txt                 CE FICHIER
+├── requirements.txt           Dependances (pandas, numpy, sklearn, xgboost...)
+├── .gitignore                 Ignore data/raw/, .venv/, __pycache__...
+├── .venv/                     Environnement virtuel Python (gitignore)
+│
+├── data/
+│   ├── raw/mcp/               Donnees MCP clonees (GITIGNOREES, ~17k matchs)
+│   ├── processed/             (vide pour l'instant)
+│   └── features/              (vide pour l'instant)
+│
+├── src/
+│   ├── data/
+│   │   ├── loader.py          [J1] Chargement CSV bruts MCP
+│   │   ├── encoder.py         [J1] Decodage des sequences de coups
+│   │   └── score_parser.py    [J2] Score -> etat de Markov
+│   ├── models/
+│   │   ├── markov.py          [J3] V(s) et I(s) — coeur du modele de valeur
+│   │   ├── shot_quality.py    [J4] SQ_t — valeur ajoutee d'un coup
+│   │   ├── importance.py      SQUELETTE (logique deja dans markov.compute_I)
+│   │   └── player_policy.py   SQUELETTE (pi_p — Phase 1)
+│   ├── matchup/               SQUELETTES (engine, report — Phase 2)
+│   └── viz/                   SQUELETTES (heatmaps, charts — Phase 2)
+│
+├── notebooks/
+│   ├── 00_data_exploration.ipynb   Exploration donnees + demo parsing (J1)
+│   ├── 01_markov_model.ipynb       Demo V(s)/I(s) (J3)
+│   ├── 02_shot_quality.ipynb       Demo SQ_t (J4) + VALIDATION POC (J5)
+│   └── 03_player_profiles.ipynb    SQUELETTE (Phase 1)
+│
+├── scripts/
+│   └── check_data.py          [J0] Verifie que les donnees se chargent
+│
+└── tests/                     70 tests (test_loader, test_encoder,
+                               test_score_parser, test_markov, test_shot_quality)
+
+
+================================================================================
+3. DETAIL DU TRAVAIL PAR JALON
+================================================================================
+
+--------------------------------------------------------------------------------
+J0 — SETUP DONNEES MCP + STRUCTURE PROJET
+--------------------------------------------------------------------------------
+Objectif : cloner le Match Charting Project, monter la structure, verifier que
+les donnees se chargent.
+
+Realise :
+  - Arborescence complete creee (src/, data/, notebooks/, tests/, scripts/).
+  - Fichiers squelettes .py avec docstrings de module et signatures.
+  - requirements.txt, .gitignore.
+  - Clone du repo MCP dans data/raw/mcp.
+  - scripts/check_data.py : charge les points hommes et affiche shape + colonnes.
+
+Decouverte importante (qui a corrige CLAUDE.md) :
+  - Le MCP ne fournit PLUS un fichier unique charting-m-points.csv : les points
+    sont decoupes par decennie (-to-2009.csv, -2010s.csv, -2020s.csv). Le code
+    gere les deux cas (fichier consolide OU agregation automatique).
+  - Le schema brut a 14 colonnes, PAS ~25. Les colonnes derivees (isAce,
+    rallyCount, isUnforced...) ne sont plus pre-calculees : elles sont
+    reconstruites en J1 en parsant les codes 1st/2nd.
+
+Resultat : 1 284 276 points hommes chargeables, 14 colonnes brutes.
+
+--------------------------------------------------------------------------------
+J1 — PARSER LES DONNEES BRUTES MCP   (loader.py + encoder.py)
+--------------------------------------------------------------------------------
+Objectif : transformer les codes bruts (ex "f28@f35n") en information exploitable.
+
+loader.py :
+  - load_points(gender, raw_dir) : charge le fichier consolide ou agrege les
+    fichiers decoupes par decennie, type les colonnes de score en Int64,
+    remplit les NaN de 1st/2nd par "".
+  - load_matches(), load_data_dictionary().
+
+encoder.py :
+  - parse_sequence(seq) : decode une sequence en liste d'evenements de coups
+    (type, direction, profondeur, position, issue sur le dernier coup).
+  - classify_point(first, second) : renvoie first_in, is_double, is_ace,
+    is_unret, is_rally_winner, is_forced, is_unforced, rally_count, n_shots,
+    deciding_serve, last_hitter, winner_role, ending.
+  - derive_point_features(points) : reconstruit les colonnes derivees absentes.
+  - encode_action(), encode_rally() : format long (une ligne par coup).
+
+Subtilite MCP integree (cle pour la justesse) :
+  - La notation reelle vient du Quick Start Guide de Tennis Abstract et DIFFERE
+    de la table simplifiee de CLAUDE.md. Service : 4=large, 5=corps, 6=au T.
+    Fins : * = winner, @ = faute non-forcee, # = faute forcee.
+  - Un # ou @ colle directement au service (sans retour code) = retour adverse
+    rate/force -> c'est un SERVICE GAGNANT (le serveur gagne), PAS une faute du
+    serveur. Cette regle a fait passer la validation de 96,67 % a 99,99 %.
+
+VALIDATION : le vainqueur reconstruit reproduit PtWinner a 99,99 % sur 200 000
+points. 28 tests verts.
+
+--------------------------------------------------------------------------------
+J2 — ENCODER LE SCORE EN ETAT DE MARKOV   (score_parser.py)
+--------------------------------------------------------------------------------
+Objectif : transformer le score brut (Set1, Gm1, "30-15", Svr...) en etat
+structure exploitable par le modele de valeur.
+
+Choix de conception central : ETAT RELATIF AU SERVEUR.
+  Le score de point est normalise du point de vue du serveur : AD_IN = avantage
+  serveur, AD_OUT = avantage retourneur, "40-15" = serveur 40 / retourneur 15.
+  Ce choix est impose par la semantique des constantes et requis par le Markov
+  (qui raisonne en P(serveur gagne | p_serve)). Jeux/sets restent disponibles en
+  absolu (set1/set2/gm1/gm2) ET en relatif au serveur.
+
+Fonctions :
+  - is_tiebreak_point(pts, gm1, gm2, tbset) : detecte un tie-break. Un jeu normal
+    numerote en {0,15,30,40,AD} ; un tie-break en {0,1,2,...}. Le seul score
+    ambigu ("0-0") est resolu via le contexte des jeux (6-6, 8-8...).
+  - parse_point_score(pts, server, is_tiebreak) : score oriente serveur.
+  - encode_state(row) : produit l'etat + srv_pts/ret_pts/srv_games/ret_games/
+    srv_sets/ret_sets (entiers, pour le modele de valeur).
+  - encode_states(points) : vectorise sur tout un DataFrame.
+
+VALIDATION : 0 jeu normal avec un token hors {0,15,30,40,AD} ; 0 tie-break avec
+30/40/AD, sur 1,28 M points. 14 tests verts (42 au total).
+Limite connue documentee : le tout 1er point d'un super tie-break joue a 0-0 jeux
+est classe comme jeu normal (tous les points suivants sont corrects).
+
+--------------------------------------------------------------------------------
+J3 — IMPLEMENTER V(s) ET I(s)   (markov.py)
+--------------------------------------------------------------------------------
+Objectif : modele de valeur — probabilite de gagner le match depuis n'importe
+quel score, et importance d'un point.
+
+Modele : chaine de Markov hierarchique Point -> Jeu -> Set -> Match
+(Newton & Aslam 2006), evaluee depuis un score quelconque.
+
+Fonctions publiques :
+  - prob_win_game(p)              : P(gagner un jeu | proba de point sur service p)
+  - prob_win_set(p_serve,p_return)
+  - prob_win_match(p_serve,p_return,best_of)
+  - compute_V(state, p_serve, p_return, best_of, perspective)
+        V(s) = P(la "perspective" gagne le MATCH | etat s).
+        IMPORTANT : V(s) est une proba de MATCH (la docstring §5.4 de CLAUDE.md
+        parlait de "point" — c'est corrige : V = match, conformement a I(s)).
+  - compute_I(state, p_serve, p_return, ...)
+        I(s) = V(s | gagner le point) - V(s | perdre le point)  (importance).
+        Construit les etats successeurs via _advance (cascade point->jeu->set,
+        gestion deuce/avantage, tie-break, bascule du serveur).
+
+VALIDATIONS (proprietes mathematiques verifiees) :
+  - prob_win_game(0.6) = 0.7357 (formule fermee de Newton & Aslam).
+  - Symetrie exacte = 0.5 pour deux joueurs identiques (set & match, BO3/BO5).
+  - Monotonie : V croit avec p_serve. BO5 amplifie le favori vs BO3.
+  - V(0-0) = prob_win_match. V(perspective 1) + V(perspective 2) = 1.
+  - Coherence V/I a 1e-16 : V = p_serve*V(gagne) + (1-p_serve)*V(perd).
+  - I(break point) >> I(point banal).
+  15 tests verts (57 au total).
+
+Hypotheses POC documentees : points iid sachant qui sert ; sets futurs = proba de
+set neutre ; set en cours = etat partiel exact ; sets a avantages approximes par
+tie-break au point d'egalite.
+
+--------------------------------------------------------------------------------
+J4 — CALCULER SQ_t SUR UN MATCH REEL   (shot_quality.py)
+--------------------------------------------------------------------------------
+Objectif : la valeur ajoutee d'un coup, en unites de probabilite de match.
+C'est le coeur differenciant du projet (selection vs execution, Chan/Fearing 2021).
+
+Modele a DEUX niveaux de valeur :
+  - V_match(s)  : P(gagner le match | score) — le Markov de J3. Change entre les
+    points ; sa sensibilite au point courant est l'importance I(s).
+  - v_point(t)  : P(le serveur gagne le point | l'echange atteint t coups).
+    Estimee empiriquement par la position dans l'echange (RallyValueModel), avec
+    un saut terminal vers 0/1 au coup decisif.
+
+  Formule centrale :  SQ_t = I(s) * delta_v_point(t)
+  attribuee au frappeur (signe inverse pour le retourneur : positif = bon pour
+  le frappeur). Le coup qui termine le point porte l'essentiel du credit/blame.
+
+Fonctions :
+  - shot_quality(v_before, v_after), shot_iq(v_optimal, v_chosen)
+  - point_quality(v_sequence, method="peak"|"discounted")
+  - RallyValueModel.fit(points).value(rally_index)
+  - point_value_trajectory(n_shots, server_won, model)
+  - estimate_serve_return(points) -> (p1_serve, p1_return)
+  - compute_match_sq(points, p1_serve, p1_return, model, best_of)
+        -> DataFrame long : une ligne par coup (striker, sq_point, importance,
+        sq_match...).
+
+VALIDATIONS (sur un match reel) :
+  - Telescopage : somme des delta_v = issue - base, a 1e-17.
+  - Winners SQ > 0 ; fautes SQ < 0.
+  - |SQ| terminal >> |SQ| non-terminal.
+  - SQ cumule du vainqueur > celui du perdant.
+  13 tests verts (70 au total).
+
+Limite Phase 0 : v_point repose sur la POSITION dans l'echange (pas de tracking).
+Le decoupage fin Shot_IQ / VACC (contrefactuels d'action + coordonnees de balle)
+est POSE (fonction shot_iq) mais non estime — ce sera la Phase 1+.
+
+--------------------------------------------------------------------------------
+J5 — VALIDATION POC HORS-ECHANTILLON   (notebooks/02_shot_quality.ipynb)
+--------------------------------------------------------------------------------
+Objectif : LE jalon de la Phase 0. Prouver que les entrees du modele de valeur
+predisent l'issue d'un point mieux qu'un baseline base sur le score seul, sur des
+donnees jamais vues a l'entrainement.
+
+Protocole :
+  - Cible binaire : "le serveur gagne le point".
+  - Split PAR MATCH (anti-fuite) : 5 649 matchs train / 1 883 test
+    (964 628 / 319 648 points). Aucun match partage entre train et test.
+  - Trois modeles compares sur le TEST :
+      1. base-rate constant      (taux global du serveur)
+      2. baseline score-only     (sets, jeux, points, tie-break)
+      3. modele de valeur        (score + taux service/retour par joueur,
+                                  = les entrees fondamentales de V)
+  - Taux service/retour estimes sur le TRAIN UNIQUEMENT (fallback global pour
+    les joueurs absents du train).
+
+Resultats (test) :
+  MODELE                              AUC      LOG-LOSS
+  base-rate (constant)               0.500     0.652
+  baseline score-only                0.534     0.650
+  modele de valeur (+serve/return)   0.635     0.626
+
+  Gain AUC      = +0.10  (0.635 vs 0.534)
+  Gain log-loss = -0.024 (0.626 vs 0.650, plus bas = mieux)
+
+CONCLUSION : le jalon "AUC/log-loss significativement > baseline score-only" est
+ATTEINT. Lecture scientifique : un point isole est quasi imprevisible depuis le
+score seul (AUC 0.53), mais les probabilites conditionnelles au service/retour
+— le fondement de V — le predisent (AUC 0.64). Les entrees du framework de valeur
+portent donc un vrai signal predictif. -> PHASE 0 VALIDEE.
+
+
+================================================================================
+4. CONCEPTS SCIENTIFIQUES (rappel express)
+================================================================================
+
+  V(s)      = P(gagner le match | etat s).             [Newton & Aslam 2006]
+  I(s)      = V(gagner le point) - V(perdre le point). [Klaassen & Magnus 2001]
+              = "importance" du point (eleve = break point, fin de set...).
+  SQ_t      = valeur ajoutee d'un coup = I(s) * delta_v_point.  [Chan/Fearing 2021]
+  Shot_IQ   = qualite de la DECISION (selection d'action).   <- pose, Phase 1+
+  VACC      = qualite de l'EXECUTION (placement reel).       <- Phase 1+ (tracking)
+  pi_p      = politique du joueur p : P(action | situation). <- Phase 1 (squelette)
+
+
+================================================================================
+5. CONVENTIONS & CONTRAINTES IMPORTANTES
+================================================================================
+
+  - Commentaires en FRANCAIS ; noms de variables/fonctions en ANGLAIS.
+  - Notation des metriques : V, SQ, PQ, Shot_IQ, VACC, pi_p.
+  - LICENCE DES DONNEES : Match Charting Project = CC-BY-NC-SA. NON COMMERCIAL.
+    Les donnees ne doivent JAMAIS servir a la vente. POC uniquement.
+  - Player1 = premier serveur du match (pas forcement le gagnant).
+  - data/raw/ est gitignore : les donnees ne sont pas dans le depot, il faut les
+    cloner (voir section 7, etape 2).
+
+
+================================================================================
+6. RESULTATS CLES EN UN COUP D'OEIL
+================================================================================
+
+  - 1 284 276 points hommes charges sans erreur.
+  - Parser valide a 99,99 % contre la verite terrain PtWinner.
+  - Modele de Markov : proprietes mathematiques exactes (symetrie 0.5,
+    coherence V/I a 1e-16, telescopage SQ a 1e-17).
+  - Validation POC : AUC 0.64 (modele de valeur) vs 0.53 (score seul),
+    hors-echantillon, sans fuite de donnees.
+  - 70 tests unitaires verts.
+
+
+================================================================================
+7. COMMENT TESTER LE CODE — GUIDE PRATIQUE
+================================================================================
+
+PREREQUIS : Python 3.13, Git. Tout se lance depuis la racine du projet
+(C:\Users\roman\Tao\code\ten). Les commandes ci-dessous utilisent PowerShell.
+
+--------------------------------------------------------------------------------
+ETAPE 1 — ENVIRONNEMENT VIRTUEL ET DEPENDANCES
+--------------------------------------------------------------------------------
+Un venv existe deja (.venv/). Pour l'activer :
+
+    .\.venv\Scripts\Activate.ps1
+
+(Si le venv n'existait pas ou pour le recreer :)
+
+    python -m venv .venv
+    .\.venv\Scripts\Activate.ps1
+    pip install -r requirements.txt
+
+Astuce : sans activer, on peut toujours appeler l'interpreteur du venv
+directement avec  .\.venv\Scripts\python.exe  (utile dans un script).
+
+--------------------------------------------------------------------------------
+ETAPE 2 — RECUPERER LES DONNEES MCP (si data/raw/mcp est vide)
+--------------------------------------------------------------------------------
+Les donnees sont gitignorees, donc absentes d'un clone frais. Les cloner :
+
+    git clone https://github.com/JeffSackmann/tennis_MatchChartingProject data/raw/mcp
+
+(Optionnel) generer un fichier consolide en concatenant les 3 fichiers par
+decennie — le code fonctionne aussi tres bien sans, il agrege automatiquement.
+
+--------------------------------------------------------------------------------
+ETAPE 3 — VERIFIER QUE LES DONNEES SE CHARGENT (le plus simple pour demarrer)
+--------------------------------------------------------------------------------
+    python scripts/check_data.py
+
+Attendu : un shape proche de (1 284 276, 14), les 5 premieres lignes, et la liste
+des colonnes. Si ca marche, tout le socle de donnees est OK.
+
+--------------------------------------------------------------------------------
+ETAPE 4 — LANCER LA SUITE DE TESTS (verifie tout le code en ~15 s)
+--------------------------------------------------------------------------------
+    python -m pytest -q
+
+Attendu : "70 passed". Pour cibler un module :
+
+    python -m pytest tests/test_markov.py -v
+    python -m pytest tests/test_shot_quality.py -v
+
+Les tests sont autonomes : la plupart utilisent des donnees synthetiques et ne
+dependent PAS du clone MCP (sauf demonstrations dans les notebooks).
+
+--------------------------------------------------------------------------------
+ETAPE 5 — EXPLORER LES NOTEBOOKS (pour voir le pipeline "en vrai")
+--------------------------------------------------------------------------------
+    jupyter notebook
+
+puis ouvrir, dans l'ordre pedagogique :
+  - notebooks/00_data_exploration.ipynb  -> charger/parser des points reels
+  - notebooks/01_markov_model.ipynb       -> jouer avec V(s) et I(s)
+  - notebooks/02_shot_quality.ipynb       -> SQ_t (J4) puis VALIDATION POC (J5)
+
+Pour ré-executer un notebook en ligne de commande (sans ouvrir Jupyter) :
+
+    jupyter nbconvert --to notebook --execute --inplace notebooks/01_markov_model.ipynb
+
+--------------------------------------------------------------------------------
+ETAPE 6 — TESTER LES FONCTIONS A LA MAIN (REPL) — pour s'approprier l'API
+--------------------------------------------------------------------------------
+Lancer  python  depuis la racine, puis :
+
+    # --- Modele de valeur : proba de gagner le match a 0-0, BO3 ---
+    from src.data import score_parser as sp
+    from src.models import markov as mk
+    import pandas as pd
+
+    row = pd.Series({"Set1":0,"Set2":0,"Gm1":0,"Gm2":0,"Pts":"0-0","Svr":1,"TbSet":1})
+    state = sp.encode_state(row)
+    V = mk.compute_V(state, p_serve=0.65, p_return=0.40, best_of=3, perspective=1)
+    I = mk.compute_I(state, 0.65, 0.40)
+    print("V(0-0) =", round(V,4), " I(0-0) =", round(I,4))
+
+    # Comparer l'importance d'un break point vs un point banal :
+    bp  = sp.encode_state(pd.Series({"Set1":0,"Set2":1,"Gm1":5,"Gm2":4,
+                                     "Pts":"30-40","Svr":1,"TbSet":1}))
+    routine = sp.encode_state(pd.Series({"Set1":0,"Set2":0,"Gm1":2,"Gm2":2,
+                                     "Pts":"15-0","Svr":1,"TbSet":1}))
+    print("I(break point) =", round(mk.compute_I(bp,0.64,0.38),4))
+    print("I(point banal) =", round(mk.compute_I(routine,0.64,0.38),4))
+
+    # --- Parser un coup ---
+    from src.data import encoder
+    print(encoder.classify_point("4f1b3f1*", ""))   # ace/winner/faute, rally_count...
+
+    # --- Shot Quality sur quelques points ---
+    from src.models import shot_quality as sq
+    from src.data import loader
+    pts = loader.load_points("m").head(500)
+    out = sq.compute_match_sq(pts, best_of=3)
+    print(out[["Pt","striker","shot_type","ending","sq_match"]].head(10))
+
+
+================================================================================
+8. PAR OU COMMENCER POUR COMPRENDRE LE CODE
+================================================================================
+
+Ordre de lecture conseille (du plus simple au plus profond) :
+
+  1. CLAUDE.md            — le contexte, la vision, les references scientifiques.
+  2. src/data/loader.py   — comment les donnees entrent (court, simple).
+  3. src/data/encoder.py  — comment un "f28@" devient de l'information.
+  4. src/data/score_parser.py — comment un score devient un etat (Deuce/tie-break).
+  5. src/models/markov.py — le coeur : V(s) et I(s). Lire d'abord prob_win_game,
+                            puis prob_win_set/match, puis compute_V/compute_I.
+  6. src/models/shot_quality.py — comment on attribue une valeur a chaque coup.
+  7. notebooks/02_*.ipynb — la validation finale qui justifie toute la Phase 0.
+
+Pour CHAQUE module, le fichier de test correspondant (tests/test_*.py) est la
+meilleure documentation executable : il montre les entrees/sorties attendues et
+les proprietes garanties.
+
+
+================================================================================
+9. PROCHAINE ETAPE (NON DEMARREE — necessite ta validation)
+================================================================================
+
+Phase 0 est COMPLETE. La suite naturelle (decrite dans CLAUDE.md, pas encore
+lancee) :
+
+  PHASE 1 — EXTRACTION ET ENCODAGE
+    - Politiques decisionnelles joueur pi_p (behavioral cloning sur l'historique
+      de chaque joueur : que fait-il dans telle situation ?).
+    - Sourcing de donnees de TRACKING (coordonnees x,y, zone d'atterrissage) pour
+      estimer reellement le decoupage Shot_IQ (decision) / VACC (execution).
+    - Squelettes deja en place : src/models/player_policy.py,
+      notebooks/03_player_profiles.ipynb.
+
+  Puis Phase 2 (MVP matchup : moteur X vs Y, generateur de rapport) et Phase 3
+  (produit commercial — attention licence non-commerciale des donnees MCP).
+
+================================================================================
+FIN DU RAPPORT
+================================================================================

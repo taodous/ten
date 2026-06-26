@@ -227,6 +227,30 @@ Pipeline bout-en-bout opérationnel : données MCP → parsing/encodage → V(s)
 SQ_t shot quality → validation OOS. 70 tests verts, 3 notebooks exécutables.
 Prochaine étape : **Phase 1 — extraction et encodage** (policies joueur `pi_p`, données tracking).
 
+### Phase 1 — Extraction et encodage (EN COURS)
+Jalons détaillés et suivi dans `TODO.md`. Objectif : passer du modèle de *valeur*
+au modèle de *joueur* (policies `pi_p`), puis poser Shot_IQ/VACC avec tracking.
+
+| Jour | Tâche | Fichier principal | Statut |
+|------|-------|-------------------|--------|
+| J6 | Profils situationnels agrégés (service par côté, patterns échange) | `src/models/player_policy.py` | ✅ |
+| J7 | Policy `pi_p(a\|s)` par behavioral cloning | `src/models/player_policy.py` | ⏳ |
+| J8 | Sourcing/intégration données tracking (x, y) | (à créer) | ⏳ |
+| J9 | Estimation du découpage Shot_IQ / VACC | `src/models/shot_quality.py` | ⏳ |
+
+> **Statut J6 (juin 2026)** : ✅ complété.
+> - `player_policy.py` : `attach_player_identity` (jointure métadonnées, dédoublonnage
+>   `match_id`), `build_shot_table` (format long « un coup par ligne » avec frappeur,
+>   rôle serveur/retourneur via parité de `shot_index`, côté de service via parité des
+>   points joués), `serve_direction_profile` / `rally_direction_profile` (effectifs
+>   `n`/`n_group` + `freq`), `PlayerProfile` + `build_profile`.
+> - **Validation** (Federer) : ad-court 1er service 53% wide / 40% T ; revers 45% croisé /
+>   34% centre / 21% décroisé — cohérent avec le jeu réel. 9 tests verts (79 au total) ;
+>   notebook `03_player_profiles.ipynb` exécutable de bout en bout.
+> - ⚠️ Limite Phase 1 (sans tracking) : direction visée connue, pas la zone d'origine ;
+>   patterns d'échange approximés par la sélection type × direction. Squelettes
+>   `fit_policy`/`PlayerPolicy` conservés pour J7.
+
 ---
 
 ## 4. SOURCE DE DONNÉES — PHASE 0
