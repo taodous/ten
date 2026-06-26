@@ -1,0 +1,153 @@
+"""Tests du module Shot Quality (`src/models/shot_quality.py`).
+
+Couvre les opérations atomiques (SQ, Shot IQ, Point Quality), le modèle de
+valeur intra-point, la trajectoire de point et l'intégration sur un match.
+"""
+
+import math
+
+import pandas as pd
+import pytest
+
+from src.models import shot_quality as sq
+
+
+# --- Opérations atomiques --------------------------------------------------
+
+def test_shot_quality_and_iq():
+    assert sq.shot_quality(0.4, 0.7) == pytest.approx(0.3)
+    assert sq.shot_iq(0.8, 0.6) == pytest.approx(0.2)
+
+
+def test_point_quality_peak():
+    assert sq.point_quality([0.5, 0.7, 0.6, 1.0], method="peak") == pytest.approx(0.5)
+
+
+def test_point_quality_discounted_telescopes_without_discount():
+    # Avec γ=1 la somme actualisée vaut v_final - v_0 (télescopage).
+    seq = [0.5, 0.6, 0.4, 1.0]
+    orig = sq.GAMMA
+    sq.GAMMA = 1.0
+    try:
+        assert sq.point_quality(seq, method="discounted") == pytest.approx(seq[-1] - seq[0])
+    finally:
+        sq.GAMMA = orig
+
+
+def test_point_quality_errors():
+    with pytest.raises(ValueError):
+        sq.point_quality([], method="peak")
+    with pytest.raises(ValueError):
+        sq.point_quality([0.5], method="unknown")
+
+
+# --- RallyValueModel -------------------------------------------------------
+
+def _synthetic_points():
+    # Mélange : aces (serveur gagne en 1 coup), échanges perdus par le serveur.
+    rows = []
+    for _ in range(60):
+        rows.append({"1st": "6*", "2nd": "", "Svr": 1, "PtWinner": 1})       # ace P1
+    for _ in range(60):
+        rows.append({"1st": "4f1b3f1@", "2nd": "", "Svr": 1, "PtWinner": 2})  # P1 sert, perd long rallye
+    return pd.DataFrame(rows)
+
+
+def test_rally_value_model_fit_and_value():
+    model = sq.RallyValueModel(min_samples=1).fit(_synthetic_points())
+    # base = part de points gagnés par le serveur = 50 %.
+    assert model.base == pytest.approx(0.5, abs=1e-9)
+    # Après 1 coup, la moitié sont des aces gagnés -> valeur >= base.
+    assert model.value(0) == pytest.approx(0.5, abs=1e-9)
+    # En échange long (>=4 coups), seuls les points perdus subsistent -> valeur ~0.
+    assert model.value(4) < 0.2
+
+
+def test_value_clamps_out_of_range_index():
+    model = sq.RallyValueModel(min_samples=1).fit(_synthetic_points())
+    assert model.value(-5) == model.value(0)
+    assert model.value(9999) == model._curve[-1]
+
+
+# --- point_value_trajectory ------------------------------------------------
+
+def test_trajectory_length_and_terminal_jump():
+    model = sq.RallyValueModel(min_samples=1).fit(_synthetic_points())
+    traj_win = sq.point_value_trajectory(4, server_won=True, model=model)
+    assert len(traj_win) == 5            # n_shots + 1
+    assert traj_win[-1] == 1.0           # saut terminal vers l'issue
+    traj_loss = sq.point_value_trajectory(4, server_won=False, model=model)
+    assert traj_loss[-1] == 0.0
+
+
+def test_trajectory_telescopes_to_outcome_minus_base():
+    model = sq.RallyValueModel(min_samples=1).fit(_synthetic_points())
+    traj = sq.point_value_trajectory(5, server_won=True, model=model)
+    total = sum(traj[t] - traj[t - 1] for t in range(1, len(traj)))
+    assert total == pytest.approx(1.0 - model.base)
+
+
+def test_trajectory_empty_for_zero_shots():
+    model = sq.RallyValueModel(min_samples=1).fit(_synthetic_points())
+    assert sq.point_value_trajectory(0, True, model) == []
+
+
+# --- estimation params + intégration --------------------------------------
+
+def test_estimate_serve_return():
+    points = pd.DataFrame(
+        {"Svr": [1, 1, 2, 2], "PtWinner": [1, 2, 1, 2]}
+    )
+    p1s, p1r = sq.estimate_serve_return(points)
+    assert p1s == pytest.approx(0.5)   # 1 gagné / 2 servis par P1
+    assert p1r == pytest.approx(0.5)   # 1 gagné / 2 sur service P2
+
+
+def test_server_params_two_player_consistency():
+    p1s, p1r = 0.7, 0.4
+    assert sq._server_params(1, p1s, p1r) == (0.7, 0.4)
+    # P2 sert : (1 - p1_return, 1 - p1_serve).
+    assert sq._server_params(2, p1s, p1r) == pytest.approx((0.6, 0.3))
+
+
+def _mini_match():
+    return pd.DataFrame(
+        {
+            "match_id": ["m"] * 4,
+            "Pt": [1, 2, 3, 4],
+            "Set1": [0, 0, 0, 0], "Set2": [0, 0, 0, 0],
+            "Gm1": [0, 1, 1, 2], "Gm2": [0, 0, 1, 1],
+            "Pts": ["0-0", "0-0", "0-0", "0-0"],
+            "TbSet": [1, 1, 1, 1],
+            "Svr": [1, 2, 1, 2],
+            "1st": ["6*", "4f1b3f1@", "6f3*", "4b2n@"],
+            "2nd": ["", "", "", ""],
+            "PtWinner": [1, 2, 1, 1],
+        }
+    )
+
+
+def test_compute_match_sq_structure_and_signs():
+    m = _mini_match()
+    out = sq.compute_match_sq(m, p1_serve=0.65, p1_return=0.40, best_of=3)
+    for col in ("match_id", "Pt", "shot_index", "striker", "sq_point", "importance", "sq_match"):
+        assert col in out.columns
+    # Une ligne par coup décodé (6* = 1 ; 4f1b3f1@ = 4 ; 6f3* = 2 ; 4b2n@ = 2).
+    assert len(out) == 1 + 4 + 2 + 2
+
+    # Le coup terminal d'un point gagné par son frappeur a un SQ positif ;
+    # une faute non-forcée du frappeur a un SQ négatif.
+    ace = out[(out["Pt"] == 1)].iloc[-1]          # ace P1, frappeur=serveur gagnant
+    assert ace["sq_match"] > 0
+    err = out[(out["Pt"] == 2)].iloc[-1]          # P1 (serveur) commet la faute finale
+    assert err["sq_match"] < 0
+
+
+def test_compute_match_sq_telescopes_per_point():
+    m = _mini_match()
+    model = sq.RallyValueModel(min_samples=1).fit(m)
+    out = sq.compute_match_sq(m, p1_serve=0.65, p1_return=0.40, model=model)
+    for pt, grp in out.groupby("Pt"):
+        row = m[m["Pt"] == pt].iloc[0]
+        server_won = 1.0 if row["PtWinner"] == row["Svr"] else 0.0
+        assert grp["sq_point"].sum() == pytest.approx(server_won - model.base)

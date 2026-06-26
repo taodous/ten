@@ -164,7 +164,7 @@ Phase 3 — Produit commercial
 | J1 | Parser les données brutes MCP | `src/data/loader.py` | ✅ |
 | J2 | Encoder le score en état de Markov | `src/data/score_parser.py` | ✅ |
 | J3 | Implémenter V(s) et I(s) | `src/models/markov.py` | ✅ |
-| J4 | Calculer SQ_t sur un match réel | `src/models/shot_quality.py` | ⬜ |
+| J4 | Calculer SQ_t sur un match réel | `src/models/shot_quality.py` | ✅ |
 | J5 | Validation POC (AUC vs baseline) | `notebooks/02_shot_quality.ipynb` | ⬜ |
 
 > **Statut J1 (juin 2026)** : ✅ complété.
@@ -199,6 +199,18 @@ Phase 3 — Produit commercial
 >   I(break point) ≫ I(point banal). 15 tests (57 au total) verts ; notebook `01_markov_model` exécutable.
 > - Hypothèses POC documentées : points iid | qui sert ; sets futurs = prob de set neutre (set en cours
 >   = état partiel exact) ; sets à avantages approximés par tie-break au point d'égalité.
+
+> **Statut J4 (juin 2026)** : ✅ complété.
+> - `shot_quality.py` : `shot_quality`, `shot_iq`, `point_quality` (peak/discounted), `RallyValueModel`,
+>   `point_value_trajectory`, `estimate_serve_return`, `compute_match_sq`.
+> - **Modèle 2 niveaux** : `V_match(s)` (Markov J3) + `v_point(t)` = P(serveur gagne le point | échange
+>   atteint t coups), estimé empiriquement (`RallyValueModel`). **SQ_t = I(s)·Δv_point**, attribué au
+>   frappeur (positif = favorable au frappeur), saut terminal vers 0/1 au coup décisif.
+> - **Validations** (match réel) : télescopage Σ Δv = issue−base à 10⁻¹⁷ ; winners SQ>0, fautes SQ<0 ;
+>   |SQ| terminal ≫ non-terminal ; SQ cumulé du vainqueur > perdant. 13 tests (70 au total) verts ;
+>   notebook `02_shot_quality` exécutable de bout en bout.
+> - ⚠️ Phase 0 : `v_point` basé sur la position dans l'échange (pas de tracking) ; le découpage
+>   Shot_IQ/VACC (contrefactuels d'action + coordonnées) est posé (`shot_iq`) mais non estimé (Phase 1+).
 
 ---
 
