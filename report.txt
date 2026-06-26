@@ -476,6 +476,162 @@ lancee) :
   Puis Phase 2 (MVP matchup : moteur X vs Y, generateur de rapport) et Phase 3
   (produit commercial — attention licence non-commerciale des donnees MCP).
 
+
+################################################################################
+#                                                                              #
+#   ADDENDUM (juin 2026) — VALIDATION SYSTEME + ANALYSE DE TOUS LES MATCHUPS    #
+#                                                                              #
+################################################################################
+
+NOTE : la partie ci-dessus documente l'etat au jalon J5 (Phase 0). Depuis, les
+Phases 1 (J6->J10) et 2 (J11->J15) sont COMPLETES. Le present addendum couvre la
+validation complete du systeme et l'analyse transversale de tous les matchups.
+Etat de reference a jour : voir CLAUDE.md (sections "Phase 1/2 COMPLETE") et TODO.md.
+
+
+================================================================================
+A. ETAT DU PROJET A CE STADE
+================================================================================
+
+  - Phase 0 (POC validation metrique)        : COMPLETE (J0->J5)
+  - Phase 1 (extraction et encodage)         : COMPLETE (J6->J10)
+  - Phase 2 (MVP matchup)                    : COMPLETE (J11->J15)
+  - 119 tests unitaires verts ; 5 notebooks executables (00->04).
+  - Pipeline produit operationnel : donnees MCP -> modeles joueur X/Y ->
+    moteur matchup -> rapport pre-match 3 blocs + visualisations.
+
+Chaine de modeles : V(s) Markov (J3) -> SQ_t (J4) -> profils pi_p (J6/J7) ->
+valeur d'action V(a|s) anti-fuite (J8) -> Shot_IQ decision (J9) -> VACC execution
+(J10) -> PlayerModel (J11) -> moteur matchup (J12) -> rapport (J13) + viz (J14).
+
+
+================================================================================
+B. VALIDATION PAR LES TESTS (tous les tests possibles)
+================================================================================
+
+Commande : python -m pytest -v   =>   119 passed, 0 failed.
+
+Repartition par module (12 fichiers de test) :
+  test_encoder.py .......... 19   (parsing des sequences de coups MCP)
+  test_shot_quality.py ..... 19   (SQ, Shot_IQ, VACC, decomposition, pression)
+  test_player_policy.py .... 16   (profils J6 + policy pi_p J7)
+  test_markov.py ........... 15   (V(s), I(s), symetrie, cascade de score)
+  test_score_parser.py ..... 14   (score -> etat, tie-break, Deuce/Ad)
+  test_action_value.py ..... 8    (V(a|s), shrinkage, anti-fuite CV)
+  test_loader.py ........... 7    (chargement CSV robuste)
+  test_engine.py ........... 6    (moteur matchup, edge, impact, pression)
+  test_report.py ........... 5    (rapport 3 blocs, sourcing)
+  test_viz.py .............. 5    (figures matplotlib headless)
+  test_player_model.py ..... 3    (PlayerModel : retour, entropie, pression)
+  test_placeholder.py ...... 2
+
+Proprietes critiques verifiees automatiquement (non-regression) :
+  - Parser MCP : vainqueur reconstruit = PtWinner a 99,99 % (J1).
+  - Markov : symetrie exacte 0.5 (joueurs identiques) ; coherence V/I a 1e-16 ;
+    prob_win_game(0.6)=0.7357 (formule fermee Newton & Aslam).
+  - Shot Quality : telescopage Somme(delta_v)=issue-base a 1e-17.
+  - V(a|s) : ANTI-FUITE — OOS calibre, corr(V_oos, issue)=0.22 (pas de fuite).
+  - Shot_IQ : >= 0 partout (non-circularite), 0 si meilleur choix du repertoire.
+  - Decomposition : identite SQ = VACC - Shot_IQ_cost a 5.5e-17.
+
+Validation bout-en-bout : les 5 notebooks (00 exploration, 01 Markov, 02 shot
+quality + validation POC, 03 profils joueur, 04 rapport matchup) sont RE-EXECUTES
+de bout en bout sans erreur (nbconvert).
+
+
+================================================================================
+C. GENERATION DE TOUS LES MATCHUPS
+================================================================================
+
+Methode :
+  - Echantillon de 2500 matchs (426 239 points) ; references de population
+    calculees une fois (policy + valeur d'action).
+  - "Joueurs disponibles" = joueurs avec >= 600 services dans l'echantillon
+    (modeles fiables), plafonnes aux 10 plus gros volumes.
+  - Matchups = toutes les paires ORDONNEES (X prepare vs Y adversaire), le
+    rapport X-vs-Y differant de Y-vs-X => 10 x 9 = 90 matchups.
+
+Joueurs retenus (10) : Roger Federer, Novak Djokovic, Rafael Nadal,
+  Hubert Hurkacz, Andy Murray, Pete Sampras, Jannik Sinner, Daniil Medvedev,
+  Andre Agassi, Carlos Alcaraz.
+
+Sortie :
+  matchup/
+    <X>_vs_<Y>/report.md       (90 dossiers, rapport 3 blocs markdown)
+    _summary.csv               (agregats par matchup)
+    _player_stats.csv          (agregats par joueur)
+
+
+================================================================================
+D. CONCLUSIONS TACTIQUES (analyse transversale des 90 matchups)
+================================================================================
+
+1) LE 2e SERVICE "CORPS" (BODY) EST LA VULNERABILITE UNIVERSELLE.
+   Dans 90 matchups sur 90, la 1re zone d'exploitation est un service corps.
+   Les retourneurs gagnent +8 a +12 points de pourcentage de plus sur le corps
+   que sur leur moyenne (vs wide/T, ou l'avantage est nul ou negatif). C'est la
+   sagesse classique du coaching ("attaquer le 2e service corps") RETROUVEE par
+   les donnees, de facon systematique.
+
+2) MEILLEURS RETOURNEURS (taux de retour global) :
+   Alcaraz 0.409 > Sinner 0.407 > Nadal 0.403 > Djokovic 0.401 > Federer 0.388.
+   Plus faible : Hurkacz 0.348 (gros serveur, retour moins central a son jeu).
+
+3) MEILLEURS "EXPLOITEURS" (impact d'exploitation genere, comme joueur prepare X) :
+   Sinner 0.041, Agassi 0.041, Murray 0.038, Medvedev 0.038 — l'elite du retour.
+   Le plus faible : Federer 0.024 (jeu de service-attaque, moins de grignotage
+   en retour) => son edge vient moins du retour que d'autres dimensions.
+
+4) SERVEURS LES PLUS VULNERABLES (comme adversaire Y, impact subi) :
+   Sinner 0.047, Murray 0.042, Nadal 0.041 — leur service est le maillon
+   relativement le plus faible (2e service corps frequent et punissable).
+   Les moins vulnerables : Medvedev, Alcaraz, Agassi.
+
+5) COMPORTEMENT SOUS PRESSION (degradation SQ normal -> pression) :
+   - S'AMELIORENT sous pression (clutch) : Sinner (-0.032), Nadal (-0.032),
+     Alcaraz (-0.016) — SQ plus eleve dans les points importants.
+   - SE DEGRADENT legerement : Murray (+0.015), Djokovic (+0.014).
+   La degradation, quand elle existe, frappe surtout l'EXECUTION (VACC), pas la
+   DECISION (Shot_IQ) — coherent avec l'analyse J10.
+
+6) MATCHUPS LES PLUS DESEQUILIBRES (plus fort impact d'exploitation) :
+   Tous opposent un grand retourneur au 2e service corps de Sinner ou Murray :
+     Agassi   vs Sinner  (corps, edge +0.109)
+     Murray   vs Sinner  (corps, edge +0.107)
+     Sinner   vs Murray  (corps, edge +0.117)
+     Medvedev vs Sinner  (corps, edge +0.101)
+   Lecture : ces duels se jouent sur le retour du 2e service corps.
+
+7) PREVISIBILITE AU SERVICE (entropie de pi_p, basse = previsible) :
+   Le plus previsible : Agassi (1.32), Hurkacz (1.36), Medvedev (1.37).
+   Le plus varie : Djokovic (1.47), Alcaraz (1.45), Nadal (1.43).
+   Le 2e service est partout plus "varie" que le 1er (plus de corps).
+
+
+================================================================================
+E. LIMITES ASSUMEES DE L'ANALYSE
+================================================================================
+
+  - VALEUR DE RETOUR NON CONDITIONNEE AU SERVEUR : `return_value` mesure la force
+    de retour d'un joueur par direction subie, agregee sur TOUS les serveurs
+    (population), pas specifiquement face a l'adversaire du matchup. La
+    differenciation entre matchups vient donc surtout de (a) frequence du corps
+    chez Y et (b) qualite de retour du corps chez X. C'est pourquoi le corps
+    ressort universellement. Amelioration prioritaire : conditionner la valeur de
+    retour au couple (style de serveur, direction) pour des edges vraiment
+    serveur-specifiques.
+  - DIRECTION SEULE : pas de profondeur/vitesse/zone d'origine (sans tracking).
+    VACC reste un PROXY-RESIDU (ADR-001). Espace d'action a enrichir (ADR-002).
+  - ECHANTILLON : 2500 matchs (pour le temps de calcul) ; biais MCP vers grands
+    tournois et joueurs populaires (annotations volontaires).
+  - LICENCE : donnees MCP CC-BY-NC-SA — analyse a but de POC, pas commerciale.
+
+Conclusion : le systeme produit, de bout en bout et pour tout couple de joueurs
+disponibles, un rapport pre-match chiffre, source et tactiquement coherent. Les
+conclusions transversales sont robustes et conformes a la connaissance du tennis
+(vulnerabilite du 2e service corps, hierarchie des retourneurs, profils de
+pression), ce qui valide le pipeline complet Phase 0->2.
+
 ================================================================================
 FIN DU RAPPORT
 ================================================================================

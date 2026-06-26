@@ -1,0 +1,34 @@
+# Rapport pré-match — Pete Sampras vs Roger Federer
+_Joueur préparé : Pete Sampras. Adversaire : Roger Federer._
+
+# Bloc 1 — Profil décisionnel de Roger Federer
+_Basé sur 18841 services et 20737 retours observés._
+
+## Service — tendances directionnelles
+- **deuce / 1st** : extérieur 49%, au T 41%, corps 9%, inconnu 0% (n=6298) — prévisibilité modérée.
+- **ad / 1st** : extérieur 52%, au T 41%, corps 7%, inconnu 0% (n=5392) — prévisibilité modérée.
+- **deuce / 2nd** : au T 41%, corps 31%, extérieur 28%, inconnu 0% (n=3576) — prévisibilité variée.
+- **ad / 2nd** : extérieur 52%, au T 24%, corps 23% (n=3588) — prévisibilité variée.
+
+## Retour — force par direction de service subie
+- **corps** : 45% de points gagnés en retour (n=3968).
+- **extérieur** : 37% de points gagnés en retour (n=8511).
+- **au T** : 37% de points gagnés en retour (n=7452).
+
+## Pression — décision vs exécution
+- En situation normale, SQ moyen +0.0336 ; sous pression +0.0395 (n=2672).
+- Coût décisionnel 0.0132 -> 0.0107 ; exécution (VACC) +0.0467 -> +0.0501.
+
+# Bloc 2 — Zones d'exploitation (Pete Sampras en retour)
+_Services fréquents de l'adversaire que le joueur préparé punit le mieux._
+
+- Quand **Roger Federer** sert **corps** en **deuce/2nd** (31%, n=1107), **Pete Sampras** le retourne efficacement **45%** (vs 37% en moyenne, +7.6 pts, n=1673).
+- Quand **Roger Federer** sert **corps** en **ad/2nd** (23%, n=837), **Pete Sampras** le retourne efficacement **45%** (vs 37% en moyenne, +7.6 pts, n=1673).
+
+# Bloc 3 — Risques à gérer (Pete Sampras au service et sous pression)
+_Services fréquents du joueur préparé que l'adversaire punit, et fragilité sous pression._
+
+- Quand **Pete Sampras** sert **corps** en **ad/2nd** (33%, n=501), **Roger Federer** le punit **45%** (vs 39% en moyenne, +6.3 pts, n=3968).
+- Quand **Pete Sampras** sert **corps** en **deuce/2nd** (21%, n=332), **Roger Federer** le punit **45%** (vs 39% en moyenne, +6.3 pts, n=3968).
+
+- **Pete Sampras** tient sous pression (SQ +0.0472 -> +0.0542, n=1045).
