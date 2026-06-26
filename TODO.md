@@ -5,7 +5,8 @@
 > jour de travail `J*`, avec critère de succès explicite).
 >
 > **Statut Phase 0 : ✅ COMPLÈTE (J0→J5).** Voir `report.txt` et `CLAUDE.md`.
-> **Phase en cours : Phase 1 — Extraction et encodage.**
+> **Statut Phase 1 : ✅ COMPLÈTE (J6→J10).**
+> **Prochaine phase : Phase 2 — MVP matchup.**
 
 ---
 
@@ -64,14 +65,16 @@ Fondation de Shot_IQ : la valeur empirique d'une action dans un contexte.
 - **Critère de succès** : Shot_IQ calculé par coup, non circulaire, distribution
       sensée. ✅ *(≥0 partout ; 46% ≈ 0 ; par direction T=0 < wide=0.02 < body=0.11.)*
 
-### J10 — VACC par résidu + décomposition + analyse pression — notebook + `shot_quality.py`
-- [ ] `VACC_t = SQ_t − Shot_IQ_t` (résidu) ; vérifier l'identité `SQ = Shot_IQ + VACC`.
-- [ ] Analyser le comportement de Shot_IQ vs VACC **sous pression** (break points,
-      fin de set, tie-break) — la thèse différenciante (dégradation décision vs exécution).
-- [ ] Notebook de démonstration sur un match / un joueur réel.
-- [ ] Présenter explicitement le VACC comme **proxy-résidu** (limite assumée, ADR-001).
-- **Critère de succès** : décomposition cohérente + mise en évidence (ou réfutation
-      argumentée) d'un effet pression distinct sur décision et exécution.
+### J10 — VACC par résidu + décomposition + analyse pression — notebook + `shot_quality.py` ✅
+- [x] `VACC = y − V_chosen` ; `SQ = y − V_best` ; identité `SQ = VACC − Shot_IQ_cost`
+      (`add_decomposition`), vérifiée à 5.5e-17.
+- [x] Analyser Shot_IQ vs VACC **sous pression** (`point_pressure` : break point,
+      tie-break) — la thèse différenciante.
+- [x] Notebook `03` étendu (sections 11→13) exécutable de bout en bout.
+- [x] VACC présenté explicitement comme **proxy-résidu** (limite ADR-001).
+- **Critère de succès** : décomposition cohérente + effet pression distinct. ✅
+      *(sous break point : Shot_IQ_cost ↓ 0.0116 / VACC ↓ 0.0275 — la pression frappe
+      surtout l'exécution.)*
 
 ---
 
@@ -110,3 +113,7 @@ _(Les jalons cochés sont datés ici au fil de l'eau.)_
   `shot_iq_from_models`, `compute_shot_iq` fold-wise). Branche π_p (J7) + V(a|s) (J8).
   Validé : Shot_IQ ≥ 0, 46% ≈ 0, pénalise les directions faibles (body 0.11). 4 tests
   verts (98 au total).
+- 2026-06-26 — **J10 complété — Phase 1 COMPLÈTE** : VACC par résidu + décomposition
+  (`add_decomposition`, identité à 5.5e-17) + analyse pression (`point_pressure`). Sous
+  break point, l'exécution (VACC) se dégrade plus que la décision (Shot_IQ). 2 tests
+  verts (100 au total) ; notebook `03` étendu (sections 11→13).

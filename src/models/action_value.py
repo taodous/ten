@@ -75,7 +75,7 @@ def serve_value_events(shots_out: pd.DataFrame) -> pd.DataFrame:
         (shots_out["shot_index"] == 0) & shots_out["direction"].isin(pp.SERVE_DIR_VOCAB)
     ]
     return s[
-        ["match_id", "hitter", "serve_side", "serve_num", "direction", TARGET]
+        ["match_id", "Pt", "hitter", "serve_side", "serve_num", "direction", TARGET]
     ].dropna(subset=[TARGET]).copy()
 
 
@@ -86,7 +86,7 @@ def rally_value_events(shots_out: pd.DataFrame) -> pd.DataFrame:
         & shots_out["shot_type"].isin(["forehand", "backhand"])
         & shots_out["direction"].isin(pp.RALLY_DIR_VOCAB)
     ]
-    return r[["match_id", "hitter", "shot_type", "direction", TARGET]].dropna(
+    return r[["match_id", "Pt", "hitter", "shot_type", "direction", TARGET]].dropna(
         subset=[TARGET]
     ).copy()
 

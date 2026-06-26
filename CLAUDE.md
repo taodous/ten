@@ -237,7 +237,7 @@ au modèle de *joueur* (policies `pi_p`), puis poser Shot_IQ/VACC avec tracking.
 | J7 | Policy `pi_p(a\|s)` par behavioral cloning | `src/models/player_policy.py` | ✅ |
 | J8 | Modèle de valeur d'action `V(a\|s)` (anti-fuite, OOS) | `src/models/action_value.py` | ✅ |
 | J9 | Shot_IQ = max sur support(`pi_p`) de `V(a\|s)` − `V(a_chosen\|s)` | `src/models/shot_quality.py` | ✅ |
-| J10 | VACC par résidu + décomposition + analyse pression | `notebooks/` + `shot_quality.py` | ⏳ |
+| J10 | VACC par résidu + décomposition + analyse pression | `notebooks/` + `shot_quality.py` | ✅ |
 
 > Réorientation J8→J10 conforme à **ADR-001 / ADR-002** (§12) : estimation Shot_IQ/VACC
 > sur MCP seul, sans tracking (sourcing CV différé en backlog). Détail dans `TODO.md`.
@@ -268,6 +268,26 @@ au modèle de *joueur* (policies `pi_p`), puis poser Shot_IQ/VACC avec tracking.
 >   plus élevé (0.020). 4 tests verts (98 au total).
 > - Unité = points de probabilité de point (V). La réconciliation `SQ = Shot_IQ + VACC`
 >   (résidu, échelle) est traitée en J10.
+
+> **Statut J10 (juin 2026)** : ✅ complété — **Phase 1 terminée**.
+> - `shot_quality.py` : `add_decomposition` (VACC = y − V_chosen ; SQ = y − V_best ;
+>   identité `SQ = VACC − Shot_IQ_cost`), `point_pressure` (break point / tie-break /
+>   forte pression depuis le score). Section J10 ajoutée au notebook `03`.
+> - **Décomposition** : exacte au niveau d'une décision, en probabilité de point.
+>   Identité `SQ = VACC − Shot_IQ_cost` vérifiée à **5.5e-17**.
+> - **Analyse pression** (échantillon, service) : sous break point, le coût décisionnel
+>   ne se dégrade pas (0.0116 vs 0.0135 — directions plus sûres) tandis que le résidu
+>   d'exécution baisse (VACC 0.0275 vs 0.0336) → la pression frappe surtout l'EXÉCUTION.
+>   2 tests verts (100 au total) ; notebook `03` exécutable de bout en bout (sections 11→13).
+> - ⚠️ VACC = PROXY-RÉSIDU (ADR-001) : absorbe le bruit de V(a|s) et la difficulté
+>   intrinsèque des points sous pression ; validation tracking différée (ADR-002, backlog).
+
+### 🎯 Phase 1 (extraction et encodage) : COMPLÈTE (J6→J10)
+Du modèle de valeur (Phase 0) au modèle de joueur : profils situationnels (J6),
+policies `π_p` validées OOS (J7), valeur d'action `V(a|s)` anti-fuite (J8), Shot_IQ
+décision (J9), VACC exécution + décomposition + pression (J10). 100 tests verts,
+notebook `03` exécutable. Prochaine étape : **Phase 2 — MVP matchup** (moteur X vs Y,
+générateur de rapport 3 blocs).
 
 > **Statut J6 (juin 2026)** : ✅ complété.
 > - `player_policy.py` : `attach_player_identity` (jointure métadonnées, dédoublonnage

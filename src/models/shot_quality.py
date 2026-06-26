@@ -443,3 +443,72 @@ def compute_shot_iq(
 
     ev["value_chosen"], ev["value_best"], ev["shot_iq"] = v_chosen, v_best, shot_iq_col
     return ev
+
+
+# --------------------------------------------------------------------------
+# J10 — VACC par résidu, décomposition SQ = Shot_IQ + VACC, pression
+# --------------------------------------------------------------------------
+#
+# Décomposition exacte au niveau d'une décision, en probabilité de POINT (échelle
+# de V). Pour un coup de valeur d'action V(a|s), de meilleure action V_best(s) et
+# d'issue réalisée y ∈ {0,1} (le frappeur gagne le point) :
+#
+#   SQ_t   = y − V_best(s)                       (issue vs meilleure décision possible)
+#   VACC_t = y − V_chosen(s)                      (résidu d'exécution)
+#   Shot_IQ_cost_t = V_best(s) − V_chosen(s) ≥ 0  (coût décisionnel, J9)
+#
+#   ⇒  SQ_t = VACC_t − Shot_IQ_cost_t            (identité exacte)
+#      équivalent à SQ_t = Shot_IQ_signé_t + VACC_t avec Shot_IQ_signé = −coût.
+#
+# VACC est un PROXY-RÉSIDU (ADR-001) : il absorbe aussi le bruit d'estimation de
+# V(a|s) et la granularité grossière de l'espace d'action MCP. À présenter comme
+# tel. Non-circularité héritée de J8/J9 (V estimée hors-échantillon).
+
+
+def add_decomposition(scored: pd.DataFrame, target: str = "striker_won") -> pd.DataFrame:
+    """Ajoute la décomposition VACC / SQ à des coups notés en Shot_IQ.
+
+    Args:
+        scored: sortie de `compute_shot_iq` (colonnes `value_chosen`,
+            `value_best`, `shot_iq`) augmentée de l'issue `target`.
+        target: colonne d'issue binaire (le frappeur gagne le point).
+
+    Returns:
+        Copie de `scored` avec `vacc` (= y − V_chosen) et `sq` (= y − V_best).
+        Identité vérifiable : `sq == vacc − shot_iq`.
+    """
+    df = scored.copy()
+    y = pd.to_numeric(df[target], errors="coerce")
+    df["vacc"] = y - df["value_chosen"]
+    df["sq"] = y - df["value_best"]
+    return df
+
+
+def point_pressure(points: pd.DataFrame) -> pd.DataFrame:
+    """Indicateurs de pression par point (break point, tie-break, forte pression).
+
+    La pression est dérivée du score (relatif au serveur, `score_parser`) :
+    un break point est un point où le RETOURNEUR peut conclure le jeu ; un
+    tie-break est traité comme point de forte pression.
+
+    Args:
+        points: DataFrame point-par-point du MCP (colonnes de score).
+
+    Returns:
+        DataFrame aligné sur `points` : `break_point`, `is_tiebreak`,
+        `high_pressure` (= break point ou tie-break), booléens.
+    """
+    states = score_parser.encode_states(points)
+    srv = pd.to_numeric(states["srv_pts"], errors="coerce")
+    ret = pd.to_numeric(states["ret_pts"], errors="coerce")
+    tb = states["is_tiebreak"].astype(bool)
+    # Break point : retourneur à un point du jeu (Ad-Out, ou 40 contre < 40).
+    bp = (~tb) & ((ret == 4) | ((ret == 3) & (srv < 3)))
+    return pd.DataFrame(
+        {
+            "break_point": bp.to_numpy(),
+            "is_tiebreak": tb.to_numpy(),
+            "high_pressure": (bp | tb).to_numpy(),
+        },
+        index=points.index,
+    )

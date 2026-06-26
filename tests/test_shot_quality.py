@@ -237,3 +237,40 @@ def test_compute_shot_iq_empty():
     empty = pd.DataFrame(columns=["match_id", "hitter", "ctx", "direction", "striker_won"])
     out = sq.compute_shot_iq(empty, {}, ["ctx"], "direction", _VOCAB)
     assert len(out) == 0 and "shot_iq" in out.columns
+
+
+# --- J10 : décomposition VACC / SQ et pression -----------------------------
+
+def test_add_decomposition_identity():
+    scored = pd.DataFrame(
+        {
+            "striker_won": [1.0, 0.0, 1.0],
+            "value_chosen": [0.60, 0.50, 0.55],
+            "value_best": [0.70, 0.50, 0.65],
+            "shot_iq": [0.10, 0.00, 0.10],   # = value_best - value_chosen
+        }
+    )
+    out = sq.add_decomposition(scored)
+    assert out["vacc"].tolist() == pytest.approx([0.40, -0.50, 0.45])
+    assert out["sq"].tolist() == pytest.approx([0.30, -0.50, 0.35])
+    # Identité exacte SQ = VACC - Shot_IQ.
+    assert (out["sq"] - (out["vacc"] - out["shot_iq"])).abs().max() == pytest.approx(0.0)
+
+
+def test_point_pressure_flags():
+    points = pd.DataFrame(
+        {
+            "Set1": [0, 0, 0, 0],
+            "Set2": [0, 0, 1, 0],
+            "Gm1": [3, 3, 6, 5],
+            "Gm2": [4, 1, 6, 4],
+            "Pts": ["30-40", "30-15", "5-3", "40-AD"],
+            "Svr": [1, 1, 1, 1],
+            "TbSet": [0, 0, 1, 0],
+        }
+    )
+    pr = sq.point_pressure(points)
+    # 30-40 (serveur) = break point ; 30-15 = banal ; 5-3 en tie-break ; 40-AD = break point.
+    assert list(pr["break_point"]) == [True, False, False, True]
+    assert list(pr["is_tiebreak"]) == [False, False, True, False]
+    assert list(pr["high_pressure"]) == [True, False, True, True]
