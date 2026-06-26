@@ -165,7 +165,7 @@ Phase 3 — Produit commercial
 | J2 | Encoder le score en état de Markov | `src/data/score_parser.py` | ✅ |
 | J3 | Implémenter V(s) et I(s) | `src/models/markov.py` | ✅ |
 | J4 | Calculer SQ_t sur un match réel | `src/models/shot_quality.py` | ✅ |
-| J5 | Validation POC (AUC vs baseline) | `notebooks/02_shot_quality.ipynb` | ⬜ |
+| J5 | Validation POC (AUC vs baseline) | `notebooks/02_shot_quality.ipynb` | ✅ |
 
 > **Statut J1 (juin 2026)** : ✅ complété.
 > - `loader.py` : chargement robuste (fichier consolidé ou découpé), typage, séquences non nulles.
@@ -211,6 +211,21 @@ Phase 3 — Produit commercial
 >   notebook `02_shot_quality` exécutable de bout en bout.
 > - ⚠️ Phase 0 : `v_point` basé sur la position dans l'échange (pas de tracking) ; le découpage
 >   Shot_IQ/VACC (contrefactuels d'action + coordonnées) est posé (`shot_iq`) mais non estimé (Phase 1+).
+
+> **Statut J5 (juin 2026)** : ✅ complété — **Phase 0 validée**.
+> - Validation hors-échantillon (split par match, 5649/1883 matchs) dans `notebooks/02_shot_quality.ipynb` :
+>   prédiction de l'issue d'un point (le serveur gagne).
+> - Résultats test : base-rate AUC 0.500 / logloss 0.652 ; **baseline score-only** AUC 0.534 / 0.650 ;
+>   **modèle de valeur** (+taux service/retour par joueur, fondement de V) **AUC 0.635 / logloss 0.626**.
+> - Gain AUC **+0.10**, log-loss **−0.024** → le jalon « AUC/log-loss significativement > baseline
+>   score-only » est atteint. Lecture : le score seul ne prédit pas un point ; les probabilités
+>   conditionnelles au service/retour (entrées de V) le font.
+> - Anti-fuite : taux estimés sur le train uniquement (fallback global), aucun match partagé train/test.
+
+### 🎯 Phase 0 (POC validation métrique) : COMPLÈTE (J0→J5)
+Pipeline bout-en-bout opérationnel : données MCP → parsing/encodage → V(s)/I(s) Markov →
+SQ_t shot quality → validation OOS. 70 tests verts, 3 notebooks exécutables.
+Prochaine étape : **Phase 1 — extraction et encodage** (policies joueur `pi_p`, données tracking).
 
 ---
 
