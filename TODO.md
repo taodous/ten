@@ -44,16 +44,17 @@ Premier livrable sur données MCP existantes (pas de tracking requis).
 > sort du chemin critique (→ backlog ADR-002). La fin de Phase 1 porte désormais sur
 > le modèle de valeur d'action `V(a|s)`, Shot_IQ, et VACC par résidu.
 
-### J8 — Modèle de valeur d'action `V(a|s)` (anti-fuite) — `src/models/action_value.py`
+### J8 — Modèle de valeur d'action `V(a|s)` (anti-fuite) — `src/models/action_value.py` ✅
 Fondation de Shot_IQ : la valeur empirique d'une action dans un contexte.
-- [ ] Définir `V(a|s)` = valeur d'une action `a` (direction) dans un contexte `s`
-      (côté/balle service, type de coup, …), mesurée en Δv_point conditionnel.
-- [ ] **Anti-fuite** : l'issue du coup n'entre PAS dans `V(a|s)` → estimation
-      hors-échantillon / validation croisée par match.
-- [ ] Repli sur la population pour les contextes rares (cohérent avec `π_p`).
-- [ ] Tests unitaires (pas de fuite, valeurs bornées, sanity directionnelle).
+- [x] Définir `V(a|s)` = P(le frappeur gagne le point | action `a`, contexte `s`),
+      par shrinkage empirique (cellule → contexte → global), bornée [0,1].
+- [x] **Anti-fuite** : `cross_val_values` estime la valeur par validation croisée
+      par match → aucun point n'entre dans sa propre valeur d'action.
+- [x] Repli sur contexte puis global pour les cellules/contextes rares.
+- [x] Tests unitaires (8 : anti-fuite, bornes, replis, shrinkage, attribution issue).
 - **Critère de succès** : `V(a|s)` estimé OOS sans fuite, valeurs d'action
-      cohérentes (les directions à forte valeur sont plausibles tennistiquement).
+      cohérentes. ✅ *(service : 1er ≫ 2e, T/wide > body ; OOS calibré, corr(V_oos,
+      issue)=0.22 → pas de fuite.)*
 
 ### J9 — Shot_IQ (qualité de décision) — `src/models/shot_quality.py`
 - [ ] `Shot_IQ_t = max_{a ∈ support(π_p)} V(a|s) − V(a_chosen|s)`.
@@ -101,3 +102,8 @@ _(Les jalons cochés sont datés ici au fil de l'eau.)_
   lissage vers population, `evaluate_player_policy`). Validée OOS : `π_p` bat la
   population pour tous les joueurs testés (service & échange). 7 tests verts (86 au
   total) ; notebook `03` étendu (sections 7→10).
+- 2026-06-26 — Roadmap réorientée (ADR-001/002) : Shot_IQ/VACC sur MCP sans tracking ;
+  J8 = `V(a|s)`, J9 = Shot_IQ, J10 = VACC résidu ; sourcing tracking → backlog CV.
+- 2026-06-26 — **J8 complété** : modèle de valeur d'action `V(a|s)` (`action_value.py`,
+  shrinkage + `cross_val_values` anti-fuite). Validé : V(service) cohérente, OOS calibré
+  sans fuite (corr 0.22). 8 tests verts (94 au total).

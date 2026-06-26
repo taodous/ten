@@ -1,0 +1,261 @@
+"""Modèle de valeur d'action V(a | s) — fondation de Shot_IQ (J8).
+
+V(a | s) = valeur d'une action `a` (direction visée) dans un contexte `s`
+(côté/balle de service, type de coup...), définie comme la probabilité que le
+FRAPPEUR gagne finalement le point lorsqu'il joue cette action dans ce contexte :
+
+    V(a | s) = P(le frappeur gagne le point | action a, contexte s)
+
+C'est une valeur d'action de POPULATION (moyenne sur tous les joueurs) : « à quel
+point cette direction est-elle payante en moyenne dans cette situation ». Le coût
+décisionnel d'un joueur (Shot_IQ, J9) se mesurera ensuite par l'écart entre la
+meilleure action de son répertoire et l'action choisie :
+    Shot_IQ_t = max_{a ∈ support(π_p)} V(a | s) − V(a_chosen | s)
+
+ANTI-FUITE (ADR-001, CLAUDE.md §12). L'issue du coup ne doit PAS contaminer la
+valeur de l'action choisie, sinon Shot_IQ devient circulaire (un winner aurait par
+construction la valeur maximale). On l'évite de deux façons :
+  - V(a | s) est une MOYENNE sur de nombreux points, pas l'issue d'un point isolé ;
+  - `cross_val_values` estime la valeur d'un point à partir d'un modèle entraîné
+    sur les AUTRES matchs (validation croisée par match) : un point n'entre jamais
+    dans l'estimation de sa propre valeur d'action.
+
+RARETÉ. Les cellules (contexte × action) peu peuplées sont rétrécies (shrinkage
+empirique de type Bayes) vers la moyenne du contexte, elle-même rétrécie vers la
+moyenne globale. Toutes les valeurs restent dans [0, 1].
+
+Jalon : J8 — Modèle de valeur d'action V(a | s).
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from src.models import player_policy as pp
+
+# Cible binaire : le frappeur a-t-il gagné le point.
+TARGET = "striker_won"
+
+
+# --------------------------------------------------------------------------
+# Construction des paires (contexte, action, issue) par coup
+# --------------------------------------------------------------------------
+
+def attach_outcome(shots: pd.DataFrame, points: pd.DataFrame) -> pd.DataFrame:
+    """Ajoute l'issue du point (`striker_won`) à une table de coups.
+
+    Args:
+        shots: table de coups (`player_policy.build_shot_table`), avec `role`.
+        points: DataFrame point-par-point (colonnes `match_id`, `Pt`, `Svr`,
+            `PtWinner`).
+
+    Returns:
+        Copie de `shots` enrichie de `server_won` (le serveur a gagné le point)
+        et `striker_won` (le frappeur du coup a gagné le point), en [0, 1] ou NaN.
+    """
+    out = points[["match_id", "Pt", "Svr", "PtWinner"]].drop_duplicates(
+        ["match_id", "Pt"]
+    ).copy()
+    svr = pd.to_numeric(out["Svr"], errors="coerce")
+    win = pd.to_numeric(out["PtWinner"], errors="coerce")
+    out["server_won"] = np.where(svr.notna() & win.notna(), (win == svr).astype(float), np.nan)
+
+    merged = shots.merge(out[["match_id", "Pt", "server_won"]], on=["match_id", "Pt"], how="left")
+    # Le frappeur gagne = le serveur gagne (s'il sert) sinon l'inverse.
+    merged["striker_won"] = np.where(
+        merged["role"] == "server", merged["server_won"], 1.0 - merged["server_won"]
+    )
+    return merged
+
+
+def serve_value_events(shots_out: pd.DataFrame) -> pd.DataFrame:
+    """Décisions de service avec issue, pour estimer V(direction | côté, balle)."""
+    s = shots_out[
+        (shots_out["shot_index"] == 0) & shots_out["direction"].isin(pp.SERVE_DIR_VOCAB)
+    ]
+    return s[
+        ["match_id", "hitter", "serve_side", "serve_num", "direction", TARGET]
+    ].dropna(subset=[TARGET]).copy()
+
+
+def rally_value_events(shots_out: pd.DataFrame) -> pd.DataFrame:
+    """Décisions d'échange (coups de fond) avec issue, pour V(direction | type)."""
+    r = shots_out[
+        (shots_out["shot_index"] >= 2)
+        & shots_out["shot_type"].isin(["forehand", "backhand"])
+        & shots_out["direction"].isin(pp.RALLY_DIR_VOCAB)
+    ]
+    return r[["match_id", "hitter", "shot_type", "direction", TARGET]].dropna(
+        subset=[TARGET]
+    ).copy()
+
+
+def _as_tuple(key) -> tuple:
+    """Normalise une clé de groupby (scalaire ou tuple) en tuple."""
+    return key if isinstance(key, tuple) else (key,)
+
+
+# --------------------------------------------------------------------------
+# Modèle de valeur d'action
+# --------------------------------------------------------------------------
+
+class ActionValueModel:
+    """V(a | s) par shrinkage empirique (cellule → contexte → global).
+
+    Pour chaque cellule (contexte c, action a) :
+        m_c   = (Σ_c y + beta·g) / (N_c + beta)           # moyenne du contexte
+        V(a|c) = (Σ_{c,a} y + alpha·m_c) / (N_{c,a} + alpha)
+    où y = `striker_won`, g = moyenne globale. Les cellules/contextes rares sont
+    tirés vers leur niveau supérieur ; toutes les valeurs sont dans [0, 1].
+    """
+
+    def __init__(
+        self,
+        context_cols: list[str],
+        action_col: str,
+        actions: tuple[str, ...],
+        target: str = TARGET,
+        alpha: float = 20.0,
+        beta: float = 50.0,
+    ) -> None:
+        """Initialise le modèle.
+
+        Args:
+            context_cols: colonnes définissant le contexte s.
+            action_col: colonne de l'action a.
+            actions: vocabulaire ordonné des actions.
+            target: colonne d'issue binaire (frappeur gagne).
+            alpha: force de shrinkage des cellules vers la moyenne du contexte.
+            beta: force de shrinkage des contextes vers la moyenne globale.
+        """
+        self.context_cols = list(context_cols)
+        self.action_col = action_col
+        self.actions = list(actions)
+        self.target = target
+        self.alpha = float(alpha)
+        self.beta = float(beta)
+        self.global_: float = 0.5
+        self.context_mean_: dict[tuple, float] = {}
+        self.value_: dict[tuple, float] = {}
+
+    def fit(self, events: pd.DataFrame) -> "ActionValueModel":
+        """Estime V(a | s) par shrinkage sur des décisions observées.
+
+        Args:
+            events: DataFrame des décisions (contexte + action + issue).
+
+        Returns:
+            Le modèle entraîné (`self`).
+        """
+        y = pd.to_numeric(events[self.target], errors="coerce")
+        self.global_ = float(y.mean()) if len(y) else 0.5
+
+        # Moyenne par contexte (rétrécie vers le global).
+        self.context_mean_ = {}
+        if len(events):
+            ctx_grp = events.groupby(self.context_cols, dropna=False)[self.target].agg(
+                ["sum", "count"]
+            )
+            for key, row in ctx_grp.iterrows():
+                ctx = _as_tuple(key)
+                self.context_mean_[ctx] = (row["sum"] + self.beta * self.global_) / (
+                    row["count"] + self.beta
+                )
+
+        # Valeur par cellule (contexte × action), rétrécie vers la moyenne du contexte.
+        self.value_ = {}
+        if len(events):
+            cell_grp = events.groupby(self.context_cols + [self.action_col], dropna=False)[
+                self.target
+            ].agg(["sum", "count"])
+            for key, row in cell_grp.iterrows():
+                key = _as_tuple(key)
+                ctx, action = key[:-1], key[-1]
+                m_c = self.context_mean_.get(ctx, self.global_)
+                self.value_[key] = (row["sum"] + self.alpha * m_c) / (
+                    row["count"] + self.alpha
+                )
+        return self
+
+    def value(self, context: tuple, action: str) -> float:
+        """Valeur V(a | s) d'une action dans un contexte (repli si non vu)."""
+        ctx = _as_tuple(context)
+        cell = ctx + (action,)
+        if cell in self.value_:
+            return self.value_[cell]
+        if ctx in self.context_mean_:    # action jamais vue dans ce contexte
+            return self.context_mean_[ctx]
+        return self.global_              # contexte inconnu
+
+    def value_vec(self, context: tuple) -> np.ndarray:
+        """Vecteur des V(a | s) pour toutes les actions du vocabulaire."""
+        return np.array([self.value(context, a) for a in self.actions])
+
+
+def fit_action_value(
+    events: pd.DataFrame,
+    context_cols: list[str],
+    action_col: str,
+    actions: tuple[str, ...],
+    target: str = TARGET,
+    alpha: float = 20.0,
+    beta: float = 50.0,
+) -> ActionValueModel:
+    """Entraîne un `ActionValueModel` (raccourci)."""
+    return ActionValueModel(
+        context_cols, action_col, actions, target, alpha, beta
+    ).fit(events)
+
+
+def cross_val_values(
+    events: pd.DataFrame,
+    context_cols: list[str],
+    action_col: str,
+    actions: tuple[str, ...],
+    target: str = TARGET,
+    alpha: float = 20.0,
+    beta: float = 50.0,
+    n_folds: int = 5,
+    seed: int = 42,
+) -> np.ndarray:
+    """Valeur HORS-ÉCHANTILLON de l'action choisie de chaque décision (anti-fuite).
+
+    Les matchs sont répartis en `n_folds` plis ; la valeur d'une décision est
+    prédite par un modèle entraîné sur les plis EXCLUANT son match. Un point
+    n'entre donc jamais dans l'estimation de sa propre valeur d'action.
+
+    Args:
+        events: décisions (contexte + action + issue, avec `match_id`).
+        context_cols, action_col, actions, target, alpha, beta: cf. modèle.
+        n_folds: nombre de plis (par match).
+        seed: graine d'affectation des plis.
+
+    Returns:
+        Tableau aligné sur `events` : V(a_chosen | s) estimée hors-échantillon.
+    """
+    ev = events.reset_index(drop=True)
+    out = np.full(len(ev), np.nan)
+    if len(ev) == 0:
+        return out
+
+    rng = np.random.RandomState(seed)
+    mids = np.array(ev["match_id"].dropna().unique(), dtype=object)
+    rng.shuffle(mids)
+    fold_of = {m: i % n_folds for i, m in enumerate(mids)}
+    fold = ev["match_id"].map(fold_of).to_numpy()
+
+    ctx_arrays = [ev[c].to_numpy() for c in context_cols]
+    act_arr = ev[action_col].to_numpy()
+
+    for k in range(n_folds):
+        test_idx = np.where(fold == k)[0]
+        if len(test_idx) == 0:
+            continue
+        model = fit_action_value(
+            ev[fold != k], context_cols, action_col, actions, target, alpha, beta
+        )
+        for i in test_idx:
+            ctx = tuple(arr[i] for arr in ctx_arrays)
+            out[i] = model.value(ctx, act_arr[i])
+    return out

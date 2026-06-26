@@ -235,12 +235,25 @@ au modèle de *joueur* (policies `pi_p`), puis poser Shot_IQ/VACC avec tracking.
 |------|-------|-------------------|--------|
 | J6 | Profils situationnels agrégés (service par côté, patterns échange) | `src/models/player_policy.py` | ✅ |
 | J7 | Policy `pi_p(a\|s)` par behavioral cloning | `src/models/player_policy.py` | ✅ |
-| J8 | Modèle de valeur d'action `V(a\|s)` (anti-fuite, OOS) | `src/models/action_value.py` | ⏳ |
+| J8 | Modèle de valeur d'action `V(a\|s)` (anti-fuite, OOS) | `src/models/action_value.py` | ✅ |
 | J9 | Shot_IQ = max sur support(`pi_p`) de `V(a\|s)` − `V(a_chosen\|s)` | `src/models/shot_quality.py` | ⏳ |
 | J10 | VACC par résidu + décomposition + analyse pression | `notebooks/` + `shot_quality.py` | ⏳ |
 
 > Réorientation J8→J10 conforme à **ADR-001 / ADR-002** (§12) : estimation Shot_IQ/VACC
 > sur MCP seul, sans tracking (sourcing CV différé en backlog). Détail dans `TODO.md`.
+
+> **Statut J8 (juin 2026)** : ✅ complété.
+> - `action_value.py` : `ActionValueModel` (V(a|s) = P(le frappeur gagne le point | action,
+>   contexte), shrinkage empirique cellule→contexte→global, valeurs ∈ [0,1]),
+>   `attach_outcome`/`serve_value_events`/`rally_value_events`, `fit_action_value`,
+>   `cross_val_values` (estimation HORS-ÉCHANTILLON par validation croisée par match).
+> - **Anti-fuite** (ADR-001) : la valeur d'un point provient d'un modèle entraîné sur les
+>   AUTRES matchs ; aucun point n'entre dans sa propre valeur d'action.
+> - **Validation** (échantillon 1200 matchs) : V(service) tennistiquement cohérente —
+>   1er service ≫ 2e (0.72 vs 0.51), T/wide (0.72–0.75) > body (0.63). OOS : V_oos ∈ [0.50,
+>   0.75], moyenne = taux réel exact (calibré), corr(V_oos, issue) = 0.22 (faible → pas de
+>   fuite). 8 tests verts (94 au total).
+> - V(a|s) est une valeur de POPULATION ; le max sur le support de `π_p` (J7) donnera Shot_IQ (J9).
 
 > **Statut J6 (juin 2026)** : ✅ complété.
 > - `player_policy.py` : `attach_player_identity` (jointure métadonnées, dédoublonnage

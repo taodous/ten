@@ -1,0 +1,127 @@
+"""Tests du modèle de valeur d'action V(a|s) (`src/models/action_value.py`).
+
+Couvre l'attribution de l'issue au frappeur, le shrinkage empirique, les replis
+(action/contexte inconnus), et surtout l'ANTI-FUITE de l'estimation croisée.
+"""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from src.models import action_value as av
+from src.models import player_policy as pp
+
+
+# --- attach_outcome --------------------------------------------------------
+
+def test_attach_outcome_striker_perspective():
+    shots = pd.DataFrame(
+        {
+            "match_id": ["m", "m"],
+            "Pt": [1, 1],
+            "shot_index": [0, 1],
+            "role": ["server", "returner"],
+            "hitter": ["A", "B"],
+            "direction": ["t", "fh_side"],
+        }
+    )
+    points = pd.DataFrame({"match_id": ["m"], "Pt": [1], "Svr": [1], "PtWinner": [1]})
+    out = av.attach_outcome(shots, points)
+    # Le serveur (P1) gagne -> serveur striker_won=1, retourneur striker_won=0.
+    assert out.loc[out["role"] == "server", "striker_won"].iloc[0] == 1.0
+    assert out.loc[out["role"] == "returner", "striker_won"].iloc[0] == 0.0
+
+
+# --- ActionValueModel : shrinkage et valeurs ------------------------------
+
+def _serve_events(n_wide_win, n_wide_loss, n_t_win, n_t_loss):
+    rows = []
+    rows += [{"match_id": "m", "serve_side": "d", "serve_num": "1st", "direction": "wide", "striker_won": 1.0}] * n_wide_win
+    rows += [{"match_id": "m", "serve_side": "d", "serve_num": "1st", "direction": "wide", "striker_won": 0.0}] * n_wide_loss
+    rows += [{"match_id": "m", "serve_side": "d", "serve_num": "1st", "direction": "t", "striker_won": 1.0}] * n_t_win
+    rows += [{"match_id": "m", "serve_side": "d", "serve_num": "1st", "direction": "t", "striker_won": 0.0}] * n_t_loss
+    return pd.DataFrame(rows)
+
+
+def test_value_orders_actions_and_is_bounded():
+    ev = _serve_events(80, 20, 20, 80)   # wide gagne 80%, t gagne 20%
+    m = av.fit_action_value(ev, ["serve_side", "serve_num"], "direction", pp.SERVE_DIR_VOCAB, alpha=1.0, beta=1.0)
+    v_wide = m.value(("d", "1st"), "wide")
+    v_t = m.value(("d", "1st"), "t")
+    assert v_wide > v_t
+    for a in pp.SERVE_DIR_VOCAB:
+        assert 0.0 <= m.value(("d", "1st"), a) <= 1.0
+
+
+def test_unknown_action_falls_back_to_context_mean():
+    ev = _serve_events(50, 50, 30, 70)
+    m = av.fit_action_value(ev, ["serve_side", "serve_num"], "direction", pp.SERVE_DIR_VOCAB)
+    # "body" jamais observé dans ce contexte -> moyenne du contexte.
+    assert m.value(("d", "1st"), "body") == pytest.approx(m.context_mean_[("d", "1st")])
+
+
+def test_unknown_context_falls_back_to_global():
+    ev = _serve_events(50, 50, 50, 50)
+    m = av.fit_action_value(ev, ["serve_side", "serve_num"], "direction", pp.SERVE_DIR_VOCAB)
+    assert m.value(("zzz", "9th"), "wide") == pytest.approx(m.global_)
+
+
+def test_shrinkage_pulls_sparse_cell_toward_context():
+    # Cellule "t" à 1 seul échantillon gagnant : la valeur ne doit pas valoir 1.0
+    # (tirée vers la moyenne du contexte par le shrinkage).
+    ev = _serve_events(200, 200, 1, 0)
+    m = av.fit_action_value(ev, ["serve_side", "serve_num"], "direction", pp.SERVE_DIR_VOCAB, alpha=20.0)
+    v_t = m.value(("d", "1st"), "t")
+    assert v_t < 0.95
+    assert abs(v_t - m.context_mean_[("d", "1st")]) < 0.1
+
+
+# --- cross_val_values : ANTI-FUITE -----------------------------------------
+
+def test_cross_val_is_leakage_free():
+    # Un match "A" où le frappeur gagne TOUS ses points (y=1) ; la population
+    # joue la même action à ~50%. La valeur OOS des points de A doit refléter la
+    # population (~0.5), PAS leur propre issue (1.0).
+    rows = []
+    rows += [{"match_id": "A", "ctx": "d", "direction": "wide", "striker_won": 1.0}] * 12
+    for j in range(12):
+        rows += [{"match_id": f"B{j}", "ctx": "d", "direction": "wide", "striker_won": 1.0}] * 5
+        rows += [{"match_id": f"B{j}", "ctx": "d", "direction": "wide", "striker_won": 0.0}] * 5
+    ev = pd.DataFrame(rows)
+
+    oos = av.cross_val_values(ev, ["ctx"], "direction", ("wide", "body", "t"), alpha=5.0, beta=5.0, n_folds=5)
+    assert not np.isnan(oos).any()
+    assert np.nanmin(oos) >= 0.0 and np.nanmax(oos) <= 1.0
+    # Les points du match A ne récupèrent pas leur issue (1.0) mais ~population.
+    a_mask = (ev["match_id"] == "A").to_numpy()
+    assert oos[a_mask].mean() < 0.65
+
+
+def test_cross_val_empty():
+    ev = pd.DataFrame(columns=["match_id", "ctx", "direction", "striker_won"])
+    out = av.cross_val_values(ev, ["ctx"], "direction", ("wide",))
+    assert len(out) == 0
+
+
+# --- extraction des décisions de valeur ------------------------------------
+
+def test_serve_and_rally_value_events_filtering():
+    shots = pd.DataFrame(
+        {
+            "match_id": ["m"] * 3,
+            "Pt": [1, 1, 1],
+            "shot_index": [0, 1, 2],
+            "role": ["server", "returner", "server"],
+            "hitter": ["A", "B", "A"],
+            "shot_type": ["serve", "forehand", "backhand"],
+            "direction": ["wide", "fh_side", "bh_side"],
+            "serve_side": ["deuce", "deuce", "deuce"],
+            "serve_num": ["1st", "1st", "1st"],
+            "striker_won": [1.0, 0.0, 1.0],
+        }
+    )
+    serve = av.serve_value_events(shots)
+    rally = av.rally_value_events(shots)
+    assert list(serve["direction"]) == ["wide"]              # uniquement le service
+    assert list(rally["shot_type"]) == ["backhand"]          # uniquement l'échange (index>=2)
+    assert "striker_won" in serve.columns and "striker_won" in rally.columns
