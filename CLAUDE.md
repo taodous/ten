@@ -289,6 +289,18 @@ décision (J9), VACC exécution + décomposition + pression (J10). 100 tests ver
 notebook `03` exécutable. Prochaine étape : **Phase 2 — MVP matchup** (moteur X vs Y,
 générateur de rapport 3 blocs).
 
+### Phase 2 — MVP matchup (À VENIR)
+Jalons détaillés et suivi dans `TODO.md`. Objectif : produire pour un matchup X vs Y
+le rapport pré-match 3 blocs (§2), fondé sur les briques Phase 1.
+
+| Jour | Tâche | Fichier principal | Statut |
+|------|-------|-------------------|--------|
+| J11 | Modèle joueur agrégé `PlayerModel` (tendances, valeurs, Shot_IQ/VACC) | `src/models/player_model.py` | ⏳ |
+| J12 | Moteur matchup (zones d'exploitation, risques) | `src/matchup/engine.py` | ⏳ |
+| J13 | Générateur de rapport 3 blocs | `src/matchup/report.py` | ⏳ |
+| J14 | Visualisations (heatmaps service, patterns, pression) | `src/viz/heatmaps.py`, `charts.py` | ⏳ |
+| J15 | Démo matchup bout-en-bout (MVP) | `notebooks/04_matchup_report.ipynb` | ⏳ |
+
 > **Statut J6 (juin 2026)** : ✅ complété.
 > - `player_policy.py` : `attach_player_identity` (jointure métadonnées, dédoublonnage
 >   `match_id`), `build_shot_table` (format long « un coup par ligne » avec frappeur,

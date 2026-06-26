@@ -78,14 +78,64 @@ Fondation de Shot_IQ : la valeur empirique d'une action dans un contexte.
 
 ---
 
-## Backlog (au-delà de la Phase 1)
+## Phase 2 — MVP matchup
+
+Objectif global : produire, pour un matchup X vs Y, un **rapport pré-match en 3 blocs**
+(CLAUDE.md §2), entièrement fondé sur les briques Phase 1 (π_p, V(a|s), Shot_IQ, VACC).
+Architecture : données → modèles joueur X/Y → moteur matchup → générateur de rapport
+(CLAUDE.md §6). MVP = un rapport réel, lisible, chaque assertion sourcée par une
+métrique + sa taille d'échantillon.
+
+### J11 — Modèle joueur agrégé `PlayerModel` — `src/models/player_model.py` (à créer)
+Couche réutilisable qui assemble tout ce qu'un joueur « est », matériau des 3 blocs.
+- [ ] Agréger par joueur : profil situationnel (J6), policies `π_p` service & échange
+      (J7), valeur de service/retour, profils Shot_IQ/VACC par contexte ET par pression.
+- [ ] Exposer des accès « tendances », « valeurs », « forces/faiblesses » par contexte.
+- [ ] Mise en cache (coûteux : ~1,28 M points) — construction depuis un sous-ensemble
+      de matchs du joueur.
+- [ ] Tests unitaires (agrégats reproductibles sur données synthétiques).
+- **Critère de succès** : `PlayerModel(joueur)` interrogeable, construit pour un
+      joueur réel, exposant tendances + valeurs + Shot_IQ/VACC par contexte/pression.
+
+### J12 — Moteur matchup — `src/matchup/engine.py`
+Confronte X et Y pour produire le matériau des Blocs 2 et 3.
+- [ ] **Bloc 2 (zones d'exploitation)** : situations où une tendance prévisible de Y
+      rencontre une force de X (ex. Y sert wide de façon prévisible × X retourne fort wide).
+- [ ] **Bloc 3 (risques)** : faiblesses décision (Shot_IQ) / exécution (VACC) de X que
+      le style de Y expose (contextes/pression que Y impose souvent).
+- [ ] Chaque situation **quantifiée + taille d'échantillon** ; tri par impact.
+- [ ] Tests unitaires (situations correctes sur deux modèles joueur synthétiques).
+- **Critère de succès** : pour (X, Y), listes ordonnées de zones d'exploitation et de
+      risques, chacune chiffrée avec n.
+
+### J13 — Générateur de rapport 3 blocs — `src/matchup/report.py`
+- [ ] Assembler **Bloc 1** (profil décisionnel de Y), **Bloc 2**, **Bloc 3** en sortie
+      structurée (markdown + données sous-jacentes).
+- [ ] Patterns textuels **actionnables** ; chaque assertion sourcée (métrique + n).
+- [ ] Tests unitaires (structure du rapport, présence des 3 blocs, sourcing).
+- **Critère de succès** : rapport 3 blocs généré pour (X, Y), lisible et entièrement
+      sourcé.
+
+### J14 — Visualisations — `src/viz/heatmaps.py`, `src/viz/charts.py`
+- [ ] Heatmaps directions de service par côté (Deuce/Avantage) ; barres de patterns
+      d'échange ; graphes décision (Shot_IQ) vs exécution (VACC) sous pression.
+- [ ] Intégrables au rapport (J13) ; tests légers (figures produites sans erreur).
+- **Critère de succès** : figures générées pour un joueur/matchup, lisibles.
+
+### J15 — Démo matchup bout-en-bout — `notebooks/04_matchup_report.ipynb` (à créer)
+- [ ] Produire un rapport complet pour un **matchup réel** (ex. Djokovic vs Nadal),
+      visuels inclus ; vérifications de cohérence / sanity.
+- [ ] Notebook exécutable de bout en bout.
+- **Critère de succès (MVP Phase 2)** : rapport pré-match complet (3 blocs + visuels)
+      généré pour un matchup réel, exécutable de bout en bout.
+
+---
+
+## Backlog (au-delà des Phases 1-2)
 
 - [ ] **Pipeline Computer Vision (ADR-002, différé Phase 2/3)** : TrackNetV3 +
       homographie du court → (x, y) métriques, pour **valider** le VACC-résidu sur un
       échantillon ciblé (un match suffit). Hors chemin critique POC.
-- [ ] **Phase 2 — MVP matchup** : moteur X vs Y (`src/matchup/engine.py`),
-      générateur de rapport 3 blocs (`src/matchup/report.py`), visualisations
-      (`src/viz/heatmaps.py`, `charts.py`).
 - [ ] **Phase 3 — Produit commercial** : ⚠️ licence MCP non-commerciale — sourcer
       des données utilisables commercialement (et tracking, conviction coach) avant vente.
 
