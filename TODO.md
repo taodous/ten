@@ -116,11 +116,13 @@ Confronte X et Y pour produire le matériau des Blocs 2 et 3.
 - **Critère de succès** : rapport 3 blocs lisible et entièrement sourcé. ✅
       *(Alcaraz vs Djokovic : Bloc 2 « attaquer 2e service body 49% vs 41% +8.1 pts ».)*
 
-### J14 — Visualisations — `src/viz/heatmaps.py`, `src/viz/charts.py`
-- [ ] Heatmaps directions de service par côté (Deuce/Avantage) ; barres de patterns
-      d'échange ; graphes décision (Shot_IQ) vs exécution (VACC) sous pression.
-- [ ] Intégrables au rapport (J13) ; tests légers (figures produites sans erreur).
-- **Critère de succès** : figures générées pour un joueur/matchup, lisibles.
+### J14 — Visualisations — `src/viz/heatmaps.py`, `src/viz/charts.py` ✅
+- [x] Heatmap directions de service par contexte (`serve_direction_heatmap`) ; barres
+      force de retour (`return_strength_chart`) ; décision vs exécution sous pression
+      (`pressure_chart`) ; impact matchup (`matchup_impact_chart`) ; trajectoire (`plot_win_probability`).
+- [x] Retournent une `Figure` matplotlib, intégrables au rapport ; tests headless (Agg).
+- **Critère de succès** : figures lisibles pour un joueur/matchup. ✅
+      *(rendus PNG réels Alcaraz vs Djokovic ; heatmap = 1er service wide/T vs 2e body.)*
 
 ### J15 — Démo matchup bout-en-bout — `notebooks/04_matchup_report.ipynb` (à créer)
 - [ ] Produire un rapport complet pour un **matchup réel** (ex. Djokovic vs Nadal),
@@ -179,3 +181,6 @@ _(Les jalons cochés sont datés ici au fil de l'eau.)_
 - 2026-06-26 — **J13 complété** : générateur de rapport 3 blocs (`report.py` : `generate_report`,
   `render_opponent_profile`/`render_exploitation`/`render_risks`). Markdown sourcé (métrique + n),
   ASCII-robuste. Validé Alcaraz vs Djokovic. 5 tests verts (114 au total).
+- 2026-06-26 — **J14 complété** : visualisations (`viz/heatmaps.py`, `viz/charts.py` :
+  heatmap service, force de retour, pression Shot_IQ/VACC, impact matchup, trajectoire).
+  Figures matplotlib intégrables ; rendus PNG réels validés. 5 tests verts (119 au total).

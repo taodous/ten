@@ -1,36 +1,143 @@
-"""Graphiques de patterns et de métriques (V, SQ, importance).
+"""Graphiques de patterns et de métriques (support visuel des Blocs 2 et 3).
 
-Visualisations non spatiales : trajectoires de win probability au cours d'un
-point, distributions de Shot Quality, évolution des décisions sous pression.
-Support visuel des Blocs 2 et 3 du rapport.
+Visualisations non spatiales :
+- force de retour d'un joueur par direction subie (Bloc 1/2) ;
+- décision (Shot_IQ) vs exécution (VACC), normal vs pression (Bloc 1/3) ;
+- impact des zones d'exploitation / risques d'un matchup (Blocs 2-3) ;
+- trajectoire de win probability au cours d'un point.
 
-Jalon : Phase 2+. Squelette posé en Phase 0.
+Toutes les fonctions retournent une `Figure` matplotlib.
+
+Jalon : J14 — Visualisations.
 """
 
 from __future__ import annotations
 
-import pandas as pd
+import matplotlib.pyplot as plt
+import numpy as np
+
+from src.matchup.engine import Matchup
+from src.models.player_model import PlayerModel
+
+_DIRECTION_LABELS = {"wide": "extérieur", "body": "corps", "t": "au T"}
 
 
-def plot_win_probability(v_sequence: list[float]):
-    """Trace la trajectoire de V(s) le long d'un point.
-
-    Args:
-        v_sequence: suite des V(s_t) du service à la fin du point.
-
-    Returns:
-        Figure matplotlib de la courbe de win probability.
-    """
-    raise NotImplementedError
-
-
-def plot_shot_quality_distribution(sq_values: pd.Series):
-    """Trace la distribution des valeurs de Shot Quality d'un joueur.
+def return_strength_chart(model: PlayerModel, ax: "plt.Axes | None" = None) -> "plt.Figure":
+    """Barres de la force de retour par direction de service subie.
 
     Args:
-        sq_values: série des SQ_t observés.
+        model: modèle joueur (J11).
+        ax: axes optionnels.
 
     Returns:
-        Figure matplotlib de la distribution.
+        Figure matplotlib.
     """
-    raise NotImplementedError
+    rv = model.return_value.sort_values("win_rate", ascending=False)
+    if ax is None:
+        fig, ax = plt.subplots(figsize=(6, 3.4))
+    else:
+        fig = ax.figure
+    labels = [_DIRECTION_LABELS.get(d, d) for d in rv["direction"]]
+    ax.bar(labels, rv["win_rate"], color="steelblue")
+    base = (rv["win_rate"] * rv["n"]).sum() / rv["n"].sum() if rv["n"].sum() else np.nan
+    if not np.isnan(base):
+        ax.axhline(base, ls="--", c="k", lw=0.8, label=f"moyenne {100 * base:.0f}%")
+        ax.legend()
+    ax.set_ylabel("points gagnés en retour")
+    ax.set_title(f"Force de retour — {model.player}")
+    fig.tight_layout()
+    return fig
+
+
+def pressure_chart(model: PlayerModel, ax: "plt.Axes | None" = None) -> "plt.Figure":
+    """Barres décision (Shot_IQ) vs exécution (VACC), normal vs pression.
+
+    Args:
+        model: modèle joueur (J11).
+        ax: axes optionnels.
+
+    Returns:
+        Figure matplotlib.
+    """
+    pp_df = model.pressure_profile.set_index("high_pressure")
+    if ax is None:
+        fig, ax = plt.subplots(figsize=(6, 3.6))
+    else:
+        fig = ax.figure
+    metrics = ["shot_iq_cost", "vacc"]
+    labels = ["Shot_IQ (décision)", "VACC (exécution)"]
+    normal = [float(pp_df.loc[False, m]) if False in pp_df.index else np.nan for m in metrics]
+    press = [float(pp_df.loc[True, m]) if True in pp_df.index else np.nan for m in metrics]
+    x = np.arange(len(metrics))
+    w = 0.35
+    ax.bar(x - w / 2, normal, w, label="normal", color="seagreen")
+    ax.bar(x + w / 2, press, w, label="pression", color="indianred")
+    ax.axhline(0, c="k", lw=0.8)
+    ax.set_xticks(x)
+    ax.set_xticklabels(labels)
+    ax.set_ylabel("proba de point")
+    ax.set_title(f"Décision vs exécution — {model.player}")
+    ax.legend()
+    fig.tight_layout()
+    return fig
+
+
+def matchup_impact_chart(matchup: Matchup, top_n: int = 5, ax: "plt.Axes | None" = None) -> "plt.Figure":
+    """Barres horizontales des principales opportunités et risques d'un matchup.
+
+    Args:
+        matchup: analyse de matchup (J12).
+        top_n: nombre de situations par bloc (edge positif).
+        ax: axes optionnels.
+
+    Returns:
+        Figure matplotlib.
+    """
+    def _top(df, sign):
+        d = df[df["edge"] > 0].head(top_n)
+        return [
+            (f"{r.context} {r.serve_direction} ({r.server})", sign * r.impact)
+            for r in d.itertuples()
+        ]
+
+    items = _top(matchup.exploit, +1) + _top(matchup.risks, -1)
+    if ax is None:
+        fig, ax = plt.subplots(figsize=(7, 0.5 * max(len(items), 1) + 1.5))
+    else:
+        fig = ax.figure
+    if items:
+        labels = [lbl for lbl, _ in items]
+        values = [v for _, v in items]
+        colors = ["seagreen" if v >= 0 else "indianred" for v in values]
+        ax.barh(range(len(items)), values, color=colors)
+        ax.set_yticks(range(len(items)))
+        ax.set_yticklabels(labels)
+        ax.invert_yaxis()
+    ax.axvline(0, c="k", lw=0.8)
+    ax.set_xlabel("impact (vert = exploitation par X, rouge = risque pour X)")
+    ax.set_title(f"Matchup {matchup.player_x} vs {matchup.player_y}")
+    fig.tight_layout()
+    return fig
+
+
+def plot_win_probability(v_sequence: list[float], ax: "plt.Axes | None" = None) -> "plt.Figure":
+    """Trace la trajectoire de valeur le long d'un point.
+
+    Args:
+        v_sequence: suite des v(s_t) du service à la fin du point.
+        ax: axes optionnels.
+
+    Returns:
+        Figure matplotlib de la courbe.
+    """
+    if ax is None:
+        fig, ax = plt.subplots(figsize=(6, 3.2))
+    else:
+        fig = ax.figure
+    ax.plot(range(len(v_sequence)), v_sequence, marker="o", color="steelblue")
+    ax.set_xlabel("coup")
+    ax.set_ylabel("valeur (serveur gagne le point)")
+    ax.set_ylim(-0.02, 1.02)
+    ax.set_title("Trajectoire de valeur du point")
+    fig.tight_layout()
+    return fig

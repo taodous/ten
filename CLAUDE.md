@@ -298,7 +298,7 @@ le rapport pré-match 3 blocs (§2), fondé sur les briques Phase 1.
 | J11 | Modèle joueur agrégé `PlayerModel` (tendances, valeurs, Shot_IQ/VACC) | `src/models/player_model.py` | ✅ |
 | J12 | Moteur matchup (zones d'exploitation, risques) | `src/matchup/engine.py` | ✅ |
 | J13 | Générateur de rapport 3 blocs | `src/matchup/report.py` | ✅ |
-| J14 | Visualisations (heatmaps service, patterns, pression) | `src/viz/heatmaps.py`, `charts.py` | ⏳ |
+| J14 | Visualisations (heatmaps service, patterns, pression) | `src/viz/heatmaps.py`, `charts.py` | ✅ |
 | J15 | Démo matchup bout-en-bout (MVP) | `notebooks/04_matchup_report.ipynb` | ⏳ |
 
 > **Statut J11 (juin 2026)** : ✅ complété.
@@ -335,6 +335,16 @@ le rapport pré-match 3 blocs (§2), fondé sur les briques Phase 1.
 >   body de Djokovic (49% vs 41%, +8.1 pts, n=1009) » ; Bloc 3 « éviter de servir body
 >   (Djokovic +9.1 pts) ». 5 tests verts (114 au total).
 > - Sortie ASCII-robuste (pas d'emoji/flèches Unicode) pour tout consommateur.
+
+> **Statut J14 (juin 2026)** : ✅ complété.
+> - `viz/heatmaps.py` : `serve_direction_heatmap` (fréquences de direction par contexte
+>   côté×balle). `viz/charts.py` : `return_strength_chart`, `pressure_chart` (Shot_IQ vs VACC,
+>   normal vs pression), `matchup_impact_chart` (opportunités/risques), `plot_win_probability`.
+> - Toutes retournent une `Figure` matplotlib (aucun affichage forcé), intégrables au rapport.
+> - **Validation** : rendus PNG réels (Alcaraz vs Djokovic) — heatmap montre 1er service
+>   wide/T (body 11%) vs 2e service body 34% (pattern réel). 5 tests verts headless (Agg),
+>   119 au total.
+> - ⚠️ Grille de zones de court fine (§7) non tracée : nécessite le tracking (backlog ADR-002).
 
 > **Statut J6 (juin 2026)** : ✅ complété.
 > - `player_policy.py` : `attach_player_identity` (jointure métadonnées, dédoublonnage
