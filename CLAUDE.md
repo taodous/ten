@@ -162,7 +162,7 @@ Phase 3 — Produit commercial
 |------|-------|-------------------|--------|
 | J0 | Setup données MCP + structure projet | `scripts/check_data.py` | ✅ |
 | J1 | Parser les données brutes MCP | `src/data/loader.py` | ✅ |
-| J2 | Encoder le score en état de Markov | `src/data/score_parser.py` | ⬜ |
+| J2 | Encoder le score en état de Markov | `src/data/score_parser.py` | ✅ |
 | J3 | Implémenter V(s) et I(s) | `src/models/markov.py` | ⬜ |
 | J4 | Calculer SQ_t sur un match réel | `src/models/shot_quality.py` | ⬜ |
 | J5 | Validation POC (AUC vs baseline) | `notebooks/02_shot_quality.ipynb` | ⬜ |
@@ -176,6 +176,17 @@ Phase 3 — Produit commercial
 >   28 tests unitaires verts ; notebook `00_data_exploration.ipynb` exécutable de bout en bout.
 > - ⚠️ Subtilité MCP intégrée : `#`/`@` collé au service (sans retour codé) = retour adverse
 >   forcé/manqué → le **serveur gagne** (service gagnant `is_unret`), ≠ faute du serveur.
+
+> **Statut J2 (juin 2026)** : ✅ complété.
+> - `score_parser.py` : `is_tiebreak_point`, `parse_point_score`, `encode_state`, `encode_states`.
+> - **État RELATIF AU SERVEUR** (imposé par `AD_IN`/`AD_OUT` et requis par le Markov J3) :
+>   score de point, jeux et sets exposés du point de vue du serveur (+ champs absolus set1/set2/gm1/gm2).
+>   `encode_state` fournit aussi `srv_pts`/`ret_pts` (entiers) pour le modèle de valeur.
+> - Détection tie-break robuste (numérotation `Pts` prioritaire, contexte des jeux pour `0-0`/`15-15`) :
+>   gère tie-breaks longs (`15-14`), super tie-breaks décisifs, et sets à avantages (6-6 = jeu normal).
+> - **Validation** : 0 jeu normal avec token hors {0,15,30,40,AD}, 0 tie-break avec 30/40/AD (1,28 M points) ;
+>   14 tests unitaires verts (42 au total).
+> - ⚠️ Limite documentée : le seul 1er point (`0-0`) d'un super tie-break à jeux 0-0 est classé jeu normal.
 
 ---
 
