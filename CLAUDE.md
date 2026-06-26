@@ -163,7 +163,7 @@ Phase 3 — Produit commercial
 | J0 | Setup données MCP + structure projet | `scripts/check_data.py` | ✅ |
 | J1 | Parser les données brutes MCP | `src/data/loader.py` | ✅ |
 | J2 | Encoder le score en état de Markov | `src/data/score_parser.py` | ✅ |
-| J3 | Implémenter V(s) et I(s) | `src/models/markov.py` | ⬜ |
+| J3 | Implémenter V(s) et I(s) | `src/models/markov.py` | ✅ |
 | J4 | Calculer SQ_t sur un match réel | `src/models/shot_quality.py` | ⬜ |
 | J5 | Validation POC (AUC vs baseline) | `notebooks/02_shot_quality.ipynb` | ⬜ |
 
@@ -187,6 +187,18 @@ Phase 3 — Produit commercial
 > - **Validation** : 0 jeu normal avec token hors {0,15,30,40,AD}, 0 tie-break avec 30/40/AD (1,28 M points) ;
 >   14 tests unitaires verts (42 au total).
 > - ⚠️ Limite documentée : le seul 1er point (`0-0`) d'un super tie-break à jeux 0-0 est classé jeu normal.
+
+> **Statut J3 (juin 2026)** : ✅ complété.
+> - `markov.py` : solveur hiérarchique Point→Jeu→Set→Match évalué depuis un score quelconque.
+>   `prob_win_game/set/match`, `compute_V` (P(perspective gagne le match)), `compute_I`.
+> - V(s) = win probability MATCH (≠ docstring §5.4 « point » — corrigé selon `compute_V` et I(s)).
+>   `compute_I` construit les états successeurs via `_advance` (cascade point→jeu→set, deuce, tie-break).
+> - **Validations** : `prob_win_game(0.6)`=0.7357 (formule fermée Newton & Aslam) ; symétrie exacte
+>   à 0.5 pour joueurs identiques (set & match BO3/BO5) ; monotonie ; BO5 amplifie le favori ;
+>   V(0-0)=`prob_win_match` ; V perspectives 1+2 = 1 ; **cohérence V/I à 10⁻¹⁶** ;
+>   I(break point) ≫ I(point banal). 15 tests (57 au total) verts ; notebook `01_markov_model` exécutable.
+> - Hypothèses POC documentées : points iid | qui sert ; sets futurs = prob de set neutre (set en cours
+>   = état partiel exact) ; sets à avantages approximés par tie-break au point d'égalité.
 
 ---
 
