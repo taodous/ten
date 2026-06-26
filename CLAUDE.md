@@ -296,7 +296,7 @@ le rapport pré-match 3 blocs (§2), fondé sur les briques Phase 1.
 | Jour | Tâche | Fichier principal | Statut |
 |------|-------|-------------------|--------|
 | J11 | Modèle joueur agrégé `PlayerModel` (tendances, valeurs, Shot_IQ/VACC) | `src/models/player_model.py` | ✅ |
-| J12 | Moteur matchup (zones d'exploitation, risques) | `src/matchup/engine.py` | ⏳ |
+| J12 | Moteur matchup (zones d'exploitation, risques) | `src/matchup/engine.py` | ✅ |
 | J13 | Générateur de rapport 3 blocs | `src/matchup/report.py` | ⏳ |
 | J14 | Visualisations (heatmaps service, patterns, pression) | `src/viz/heatmaps.py`, `charts.py` | ⏳ |
 | J15 | Démo matchup bout-en-bout (MVP) | `notebooks/04_matchup_report.ipynb` | ⏳ |
@@ -313,6 +313,19 @@ le rapport pré-match 3 blocs (§2), fondé sur les briques Phase 1.
 > - **Validation** (Djokovic) : retour body 48.8% > wide 38% > T 37% (profil de grand retourneur) ;
 >   T = meilleure valeur de service ; SQ < 0 sous pression (exécution dégradée). 3 tests verts
 >   (103 au total).
+
+> **Statut J12 (juin 2026)** : ✅ complété.
+> - `engine.py` : `build_matchup` (+ `find_exploitation_zones`/`find_risk_zones`) confronte deux
+>   `PlayerModel`. `_confront` balaie TOUTES les directions jouées (≥ `min_freq`) ; impact =
+>   fréquence × edge, edge = taux de retour adverse sur la direction − sa moyenne.
+> - **Bloc 2** (exploit : Y sert, X retourne) ; **Bloc 3** (risque : X sert, Y retourne) ;
+>   `_pressure_fragility` (dégradation décision/exécution de X) + capacité de retour de Y.
+> - Chaque situation chiffrée + tailles d'échantillon, triée par impact.
+> - **Validation** (Alcaraz vs Djokovic) : exploit n°1 = 2e service body de Djokovic (Alcaraz
+>   le retourne 48.9% vs 40.8% de moyenne, edge +0.081) ; risque n°1 = services body d'Alcaraz
+>   (Djokovic edge +0.091). Insights tennistiquement justes. 6 tests verts (109 au total).
+> - ⚠️ Choix : une « tendance » est mesurée par la fréquence de direction (pas seulement le top) ;
+>   l'opportunité vient d'un edge>0, pas de la simple prévisibilité.
 
 > **Statut J6 (juin 2026)** : ✅ complété.
 > - `player_policy.py` : `attach_player_identity` (jointure métadonnées, dédoublonnage

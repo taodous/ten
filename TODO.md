@@ -97,16 +97,16 @@ Couche réutilisable qui assemble tout ce qu'un joueur « est », matériau des 
       joueur réel. ✅ *(Djokovic : retour body>wide>T, T meilleure valeur service, SQ<0
       sous pression.)*
 
-### J12 — Moteur matchup — `src/matchup/engine.py`
+### J12 — Moteur matchup — `src/matchup/engine.py` ✅
 Confronte X et Y pour produire le matériau des Blocs 2 et 3.
-- [ ] **Bloc 2 (zones d'exploitation)** : situations où une tendance prévisible de Y
-      rencontre une force de X (ex. Y sert wide de façon prévisible × X retourne fort wide).
-- [ ] **Bloc 3 (risques)** : faiblesses décision (Shot_IQ) / exécution (VACC) de X que
-      le style de Y expose (contextes/pression que Y impose souvent).
-- [ ] Chaque situation **quantifiée + taille d'échantillon** ; tri par impact.
-- [ ] Tests unitaires (situations correctes sur deux modèles joueur synthétiques).
-- **Critère de succès** : pour (X, Y), listes ordonnées de zones d'exploitation et de
-      risques, chacune chiffrée avec n.
+- [x] **Bloc 2 (zones d'exploitation)** : Y sert une direction fréquente × X la punit
+      en retour (edge > 0). `find_exploitation_zones` / `build_matchup`.
+- [x] **Bloc 3 (risques)** : symétrique (X sert × Y punit) + fragilité pression de X
+      (`_pressure_fragility`) face à la capacité de retour de Y.
+- [x] Chaque situation **quantifiée** (freq, edge, impact) + **tailles d'échantillon** ; tri par impact.
+- [x] Tests unitaires (6, deux `PlayerModel` synthétiques).
+- **Critère de succès** : listes ordonnées exploit/risques chiffrées avec n. ✅
+      *(Alcaraz vs Djokovic : exploit = 2e service body de Djokovic ; risque = body d'Alcaraz.)*
 
 ### J13 — Générateur de rapport 3 blocs — `src/matchup/report.py`
 - [ ] Assembler **Bloc 1** (profil décisionnel de Y), **Bloc 2**, **Bloc 3** en sortie
@@ -173,3 +173,6 @@ _(Les jalons cochés sont datés ici au fil de l'eau.)_
   Tendances + prévisibilité + valeur service/retour + profil pression Shot_IQ/VACC
   (anti-fuite : valeur hors matchs du joueur). `build_shot_table` expose server/returner_name.
   3 tests verts (103 au total).
+- 2026-06-26 — **J12 complété** : moteur matchup (`engine.py` : `build_matchup`,
+  `find_exploitation_zones`/`find_risk_zones`, `_pressure_fragility`). Impact = freq × edge.
+  Validé Alcaraz vs Djokovic (exploit = 2e service body ; risque = body). 6 tests verts (109 au total).
