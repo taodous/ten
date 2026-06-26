@@ -56,14 +56,13 @@ Fondation de Shot_IQ : la valeur empirique d'une action dans un contexte.
       cohérentes. ✅ *(service : 1er ≫ 2e, T/wide > body ; OOS calibré, corr(V_oos,
       issue)=0.22 → pas de fuite.)*
 
-### J9 — Shot_IQ (qualité de décision) — `src/models/shot_quality.py`
-- [ ] `Shot_IQ_t = max_{a ∈ support(π_p)} V(a|s) − V(a_chosen|s)`.
-- [ ] **Sélection** : le max se prend UNIQUEMENT sur le support de `π_p` (J7),
-      jamais sur tout l'espace d'action théorique.
-- [ ] Brancher `π_p` (J7) + `V(a|s)` (J8) ; attribuer Shot_IQ au frappeur.
-- [ ] Tests unitaires (non-circularité, signe/cohérence : a_chosen optimal → 0).
+### J9 — Shot_IQ (qualité de décision) — `src/models/shot_quality.py` ✅
+- [x] `Shot_IQ_t = max_{a ∈ support(π_p)} V(a|s) − V(a_chosen|s)` (`shot_iq_from_models`).
+- [x] **Sélection** : `policy_support` restreint le max au support de `π_p` (J7).
+- [x] Brancher `π_p` (J7) + `V(a|s)` (J8) ; `compute_shot_iq` fold-wise par match.
+- [x] Tests unitaires (4 : non-circularité, a_chosen optimal → 0, discrimination).
 - **Critère de succès** : Shot_IQ calculé par coup, non circulaire, distribution
-      sensée (coups « évidents » ≈ 0, choix sous-optimaux pénalisés).
+      sensée. ✅ *(≥0 partout ; 46% ≈ 0 ; par direction T=0 < wide=0.02 < body=0.11.)*
 
 ### J10 — VACC par résidu + décomposition + analyse pression — notebook + `shot_quality.py`
 - [ ] `VACC_t = SQ_t − Shot_IQ_t` (résidu) ; vérifier l'identité `SQ = Shot_IQ + VACC`.
@@ -107,3 +106,7 @@ _(Les jalons cochés sont datés ici au fil de l'eau.)_
 - 2026-06-26 — **J8 complété** : modèle de valeur d'action `V(a|s)` (`action_value.py`,
   shrinkage + `cross_val_values` anti-fuite). Validé : V(service) cohérente, OOS calibré
   sans fuite (corr 0.22). 8 tests verts (94 au total).
+- 2026-06-26 — **J9 complété** : Shot_IQ (`shot_quality.py` : `policy_support`,
+  `shot_iq_from_models`, `compute_shot_iq` fold-wise). Branche π_p (J7) + V(a|s) (J8).
+  Validé : Shot_IQ ≥ 0, 46% ≈ 0, pénalise les directions faibles (body 0.11). 4 tests
+  verts (98 au total).

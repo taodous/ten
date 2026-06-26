@@ -6,9 +6,12 @@ valeur intra-point, la trajectoire de point et l'intégration sur un match.
 
 import math
 
+import numpy as np
 import pandas as pd
 import pytest
 
+from src.models import action_value as av
+from src.models import player_policy as pp
 from src.models import shot_quality as sq
 
 
@@ -151,3 +154,86 @@ def test_compute_match_sq_telescopes_per_point():
         row = m[m["Pt"] == pt].iloc[0]
         server_won = 1.0 if row["PtWinner"] == row["Svr"] else 0.0
         assert grp["sq_point"].sum() == pytest.approx(server_won - model.base)
+
+
+# --- J9 : Shot_IQ (sélection d'action) -------------------------------------
+
+def _value_events(n_wide_win, n_wide_loss, n_t_win, n_t_loss):
+    rows = []
+    rows += [{"match_id": "m", "ctx": "d", "direction": "wide", "striker_won": 1.0}] * n_wide_win
+    rows += [{"match_id": "m", "ctx": "d", "direction": "wide", "striker_won": 0.0}] * n_wide_loss
+    rows += [{"match_id": "m", "ctx": "d", "direction": "t", "striker_won": 1.0}] * n_t_win
+    rows += [{"match_id": "m", "ctx": "d", "direction": "t", "striker_won": 0.0}] * n_t_loss
+    return pd.DataFrame(rows)
+
+
+_VOCAB = ("wide", "body", "t")
+
+
+def test_policy_support_threshold_and_include():
+    # Joueur qui ne joue QUE "wide".
+    only_wide = pd.DataFrame({"match_id": ["m"] * 20, "ctx": ["d"] * 20, "direction": ["wide"] * 20})
+    pop = pp.fit_population_policy(only_wide, ["ctx"], "direction", _VOCAB, alpha=2.0)
+    pol = pp.fit_policy(only_wide, pop, alpha=2.0)
+    sup = sq.policy_support(pol, ("d",), threshold=0.1)
+    assert sup == ["wide"]
+    # `include` force l'ajout de l'action choisie même hors support.
+    sup2 = sq.policy_support(pol, ("d",), threshold=0.1, include="body")
+    assert "body" in sup2 and "wide" in sup2
+
+
+def test_shot_iq_zero_when_best_chosen_positive_otherwise():
+    ev = _value_events(80, 20, 20, 80)        # V(wide) >> V(t)
+    model = av.fit_action_value(ev, ["ctx"], "direction", _VOCAB, alpha=1.0, beta=1.0)
+    mixed = pd.DataFrame({"match_id": ["m"] * 4, "ctx": ["d"] * 4, "direction": ["wide", "wide", "t", "t"]})
+    pop = pp.fit_population_policy(mixed, ["ctx"], "direction", _VOCAB, alpha=2.0)
+    pol = pp.fit_policy(mixed, pop, alpha=2.0)   # support = {wide, t}
+
+    iq_best = sq.shot_iq_from_models(model, pol, ("d",), "wide", threshold=0.1)
+    iq_sub = sq.shot_iq_from_models(model, pol, ("d",), "t", threshold=0.1)
+    assert iq_best == pytest.approx(0.0)         # wide est le meilleur du support
+    expected = model.value(("d",), "wide") - model.value(("d",), "t")
+    assert iq_sub == pytest.approx(expected) and iq_sub > 0
+
+
+def _shot_iq_population():
+    rows = []
+    for m in range(8):
+        mid = f"m{m}"
+        # Mix joue wide (gagnant) et t (perdant) : a un meilleur choix dans son répertoire.
+        rows += [{"match_id": mid, "hitter": "Mix", "ctx": "d", "direction": "wide", "striker_won": 1.0}] * 3
+        rows += [{"match_id": mid, "hitter": "Mix", "ctx": "d", "direction": "t", "striker_won": 0.0}] * 2
+        # OnlyWide ne joue que wide (meilleure action) -> Shot_IQ nul.
+        rows += [{"match_id": mid, "hitter": "OnlyWide", "ctx": "d", "direction": "wide", "striker_won": 1.0}] * 3
+        # Ghost : aucune policy fournie -> non noté.
+        rows += [{"match_id": mid, "hitter": "Ghost", "ctx": "d", "direction": "wide", "striker_won": 1.0}]
+    return pd.DataFrame(rows)
+
+
+def test_compute_shot_iq_nonnegative_and_discriminates():
+    events = _shot_iq_population()
+    pop = pp.fit_population_policy(events, ["ctx"], "direction", _VOCAB, alpha=2.0)
+    policies = {
+        "Mix": pp.fit_policy(events[events["hitter"] == "Mix"], pop, alpha=2.0),
+        "OnlyWide": pp.fit_policy(events[events["hitter"] == "OnlyWide"], pop, alpha=2.0),
+    }
+    out = sq.compute_shot_iq(
+        events, policies, ["ctx"], "direction", _VOCAB,
+        value_alpha=1.0, value_beta=1.0, threshold=0.1, n_folds=4,
+    )
+    scored = out.dropna(subset=["shot_iq"])
+
+    # Non-négatif partout ; Ghost (sans policy) non noté.
+    assert (scored["shot_iq"] >= -1e-9).all()
+    assert out[out["hitter"] == "Ghost"]["shot_iq"].isna().all()
+
+    mix = scored[scored["hitter"] == "Mix"]["shot_iq"].mean()
+    only = scored[scored["hitter"] == "OnlyWide"]["shot_iq"].mean()
+    assert only == pytest.approx(0.0, abs=1e-9)   # toujours le meilleur choix
+    assert mix > 0.1                              # paie ses choix sous-optimaux (t)
+
+
+def test_compute_shot_iq_empty():
+    empty = pd.DataFrame(columns=["match_id", "hitter", "ctx", "direction", "striker_won"])
+    out = sq.compute_shot_iq(empty, {}, ["ctx"], "direction", _VOCAB)
+    assert len(out) == 0 and "shot_iq" in out.columns

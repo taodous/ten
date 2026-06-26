@@ -236,7 +236,7 @@ au modèle de *joueur* (policies `pi_p`), puis poser Shot_IQ/VACC avec tracking.
 | J6 | Profils situationnels agrégés (service par côté, patterns échange) | `src/models/player_policy.py` | ✅ |
 | J7 | Policy `pi_p(a\|s)` par behavioral cloning | `src/models/player_policy.py` | ✅ |
 | J8 | Modèle de valeur d'action `V(a\|s)` (anti-fuite, OOS) | `src/models/action_value.py` | ✅ |
-| J9 | Shot_IQ = max sur support(`pi_p`) de `V(a\|s)` − `V(a_chosen\|s)` | `src/models/shot_quality.py` | ⏳ |
+| J9 | Shot_IQ = max sur support(`pi_p`) de `V(a\|s)` − `V(a_chosen\|s)` | `src/models/shot_quality.py` | ✅ |
 | J10 | VACC par résidu + décomposition + analyse pression | `notebooks/` + `shot_quality.py` | ⏳ |
 
 > Réorientation J8→J10 conforme à **ADR-001 / ADR-002** (§12) : estimation Shot_IQ/VACC
@@ -254,6 +254,20 @@ au modèle de *joueur* (policies `pi_p`), puis poser Shot_IQ/VACC avec tracking.
 >   0.75], moyenne = taux réel exact (calibré), corr(V_oos, issue) = 0.22 (faible → pas de
 >   fuite). 8 tests verts (94 au total).
 > - V(a|s) est une valeur de POPULATION ; le max sur le support de `π_p` (J7) donnera Shot_IQ (J9).
+
+> **Statut J9 (juin 2026)** : ✅ complété.
+> - `shot_quality.py` : `policy_support` (actions de π_p avec prob ≥ seuil, + action choisie),
+>   `shot_iq_from_models` (`max_{a∈support} V(a|s) − V(a_chosen|s)`), `compute_shot_iq`
+>   (calcul par coup, fold-wise par match).
+> - **Sélection** (ADR-001) : le max ne porte QUE sur le support de π_p, jamais l'espace
+>   théorique. **Non-circularité** : chosen ET alternatives évalués avec le MÊME modèle de
+>   valeur de pli (entraîné hors du match) → Shot_IQ ≥ 0 garanti, sans fuite.
+> - **Validation** (échantillon 1500 matchs, service) : Shot_IQ ≥ 0 partout ; 46% des coups
+>   ≈ 0 (meilleur choix du répertoire) ; par direction deuce/1er, T=0.000 (optimal) <
+>   wide=0.022 < body=0.110 — cohérent avec V(a|s). Nadal a le coût décisionnel-service le
+>   plus élevé (0.020). 4 tests verts (98 au total).
+> - Unité = points de probabilité de point (V). La réconciliation `SQ = Shot_IQ + VACC`
+>   (résidu, échelle) est traitée en J10.
 
 > **Statut J6 (juin 2026)** : ✅ complété.
 > - `player_policy.py` : `attach_player_identity` (jointure métadonnées, dédoublonnage

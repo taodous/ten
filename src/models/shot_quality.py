@@ -32,10 +32,13 @@ import numpy as np
 import pandas as pd
 
 from src.data import encoder, score_parser
-from src.models import markov
+from src.models import action_value, markov
 
 # Facteur d'actualisation pour la somme pondérée de Point Quality.
 GAMMA = 0.95
+
+# Seuil de probabilité pour qu'une action appartienne au support de π_p.
+SUPPORT_THRESHOLD = 0.05
 
 
 # --------------------------------------------------------------------------
@@ -297,3 +300,146 @@ def compute_match_sq(
             )
 
     return pd.DataFrame(rows)
+
+
+# --------------------------------------------------------------------------
+# J9 — Shot_IQ : qualité de la décision (sélection d'action)
+# --------------------------------------------------------------------------
+#
+# Shot_IQ_t = max_{a ∈ support(π_p)} V(a|s) − V(a_chosen|s)
+#
+# Coût décisionnel d'un coup : écart entre la meilleure action du RÉPERTOIRE du
+# joueur (support de sa policy π_p, J7) et l'action effectivement choisie, évalué
+# par la valeur d'action de population V(a|s) (J8). Non-négatif par construction
+# (a_chosen ∈ support) ; nul si le joueur a choisi la meilleure action disponible.
+#
+# Deux garde-fous (ADR-001, CLAUDE.md §12) :
+#   - SÉLECTION : le max se prend UNIQUEMENT sur le support de π_p (actions
+#     plausibles pour ce joueur), jamais sur l'espace d'action théorique.
+#   - NON-CIRCULARITÉ : V(a|s) est estimée hors-échantillon (modèle entraîné sur
+#     les autres matchs) ; l'issue du coup n'inflige pas sa propre valeur. On le
+#     garantit en évaluant chosen ET alternatives avec le MÊME modèle de pli.
+
+
+def policy_support(
+    policy, context: tuple, threshold: float = SUPPORT_THRESHOLD, include: str | None = None
+) -> list[str]:
+    """Support de π_p dans un contexte : actions jouées avec prob ≥ seuil.
+
+    Args:
+        policy: policy joueur (`player_policy.BCPolicy`).
+        context: valeurs du contexte, alignées sur `policy.context_cols`.
+        threshold: probabilité minimale pour appartenir au support.
+        include: action à inclure d'office (typiquement l'action choisie).
+
+    Returns:
+        Liste des actions du support (jamais vide si `include` est fourni).
+    """
+    state = dict(zip(policy.context_cols, context))
+    dist = policy.action_distribution(state)
+    support = [a for a, p in dist.items() if p >= threshold]
+    if include is not None and include not in support:
+        support.append(include)
+    return support
+
+
+def shot_iq_from_models(
+    value_model: action_value.ActionValueModel,
+    policy,
+    context: tuple,
+    chosen_action: str,
+    threshold: float = SUPPORT_THRESHOLD,
+) -> float:
+    """Calcule Shot_IQ d'un coup à partir de V(a|s) et de π_p.
+
+    Args:
+        value_model: modèle de valeur d'action (J8).
+        policy: policy joueur π_p (J7).
+        context: contexte `s` (aligné sur `policy.context_cols`).
+        chosen_action: action réellement jouée.
+        threshold: seuil de support de π_p.
+
+    Returns:
+        `max_{a ∈ support} V(a|s) − V(a_chosen|s)` (≥ 0).
+    """
+    support = policy_support(policy, context, threshold, include=chosen_action)
+    best = max(value_model.value(context, a) for a in support)
+    return shot_iq(best, value_model.value(context, chosen_action))
+
+
+def compute_shot_iq(
+    events: pd.DataFrame,
+    policies: dict,
+    context_cols: list[str],
+    action_col: str,
+    actions: tuple[str, ...],
+    value_alpha: float = 20.0,
+    value_beta: float = 50.0,
+    threshold: float = SUPPORT_THRESHOLD,
+    n_folds: int = 5,
+    seed: int = 42,
+    hitter_col: str = "hitter",
+) -> pd.DataFrame:
+    """Calcule Shot_IQ par coup, hors-échantillon (split par match).
+
+    Pour chaque pli : un `ActionValueModel` est entraîné sur les AUTRES matchs ;
+    chaque décision du pli est évaluée avec ce modèle (chosen et alternatives),
+    garantissant non-circularité et Shot_IQ ≥ 0. Seules les décisions dont le
+    frappeur dispose d'une policy dans `policies` reçoivent un Shot_IQ.
+
+    Args:
+        events: décisions de population (contexte + action + `match_id`/`hitter`).
+        policies: dict {joueur: `BCPolicy`} fournissant le support π_p par joueur.
+        context_cols: colonnes de contexte.
+        action_col: colonne d'action.
+        actions: vocabulaire d'actions (pour le modèle de valeur).
+        value_alpha, value_beta: shrinkage du modèle de valeur (J8).
+        threshold: seuil de support de π_p.
+        n_folds: nombre de plis (par match).
+        seed: graine d'affectation des plis.
+        hitter_col: colonne identifiant le frappeur.
+
+    Returns:
+        Copie de `events` (index réinitialisé) avec colonnes `value_chosen`,
+        `value_best`, `shot_iq` (NaN si le frappeur n'a pas de policy).
+    """
+    ev = events.reset_index(drop=True).copy()
+    n = len(ev)
+    shot_iq_col = np.full(n, np.nan)
+    v_chosen = np.full(n, np.nan)
+    v_best = np.full(n, np.nan)
+    if n == 0:
+        ev["value_chosen"], ev["value_best"], ev["shot_iq"] = v_chosen, v_best, shot_iq_col
+        return ev
+
+    rng = np.random.RandomState(seed)
+    mids = np.array(ev["match_id"].dropna().unique(), dtype=object)
+    rng.shuffle(mids)
+    fold_of = {m: i % n_folds for i, m in enumerate(mids)}
+    fold = ev["match_id"].map(fold_of).to_numpy()
+
+    ctx_arrays = [ev[c].to_numpy() for c in context_cols]
+    act_arr = ev[action_col].to_numpy()
+    hit_arr = ev[hitter_col].to_numpy()
+
+    for k in range(n_folds):
+        test_idx = np.where(fold == k)[0]
+        if len(test_idx) == 0:
+            continue
+        model = action_value.fit_action_value(
+            ev[fold != k], context_cols, action_col, actions,
+            alpha=value_alpha, beta=value_beta,
+        )
+        for i in test_idx:
+            policy = policies.get(hit_arr[i])
+            if policy is None:
+                continue
+            ctx = tuple(arr[i] for arr in ctx_arrays)
+            support = policy_support(policy, ctx, threshold, include=act_arr[i])
+            best = max(model.value(ctx, a) for a in support)
+            chosen = model.value(ctx, act_arr[i])
+            v_best[i], v_chosen[i] = best, chosen
+            shot_iq_col[i] = best - chosen
+
+    ev["value_chosen"], ev["value_best"], ev["shot_iq"] = v_chosen, v_best, shot_iq_col
+    return ev
