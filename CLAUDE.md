@@ -235,8 +235,12 @@ au modèle de *joueur* (policies `pi_p`), puis poser Shot_IQ/VACC avec tracking.
 |------|-------|-------------------|--------|
 | J6 | Profils situationnels agrégés (service par côté, patterns échange) | `src/models/player_policy.py` | ✅ |
 | J7 | Policy `pi_p(a\|s)` par behavioral cloning | `src/models/player_policy.py` | ✅ |
-| J8 | Sourcing/intégration données tracking (x, y) | (à créer) | ⏳ |
-| J9 | Estimation du découpage Shot_IQ / VACC | `src/models/shot_quality.py` | ⏳ |
+| J8 | Modèle de valeur d'action `V(a\|s)` (anti-fuite, OOS) | `src/models/action_value.py` | ⏳ |
+| J9 | Shot_IQ = max sur support(`pi_p`) de `V(a\|s)` − `V(a_chosen\|s)` | `src/models/shot_quality.py` | ⏳ |
+| J10 | VACC par résidu + décomposition + analyse pression | `notebooks/` + `shot_quality.py` | ⏳ |
+
+> Réorientation J8→J10 conforme à **ADR-001 / ADR-002** (§12) : estimation Shot_IQ/VACC
+> sur MCP seul, sans tracking (sourcing CV différé en backlog). Détail dans `TODO.md`.
 
 > **Statut J6 (juin 2026)** : ✅ complété.
 > - `player_policy.py` : `attach_player_identity` (jointure métadonnées, dédoublonnage
@@ -570,3 +574,90 @@ action = {
 | Chan, Fearing, Fernandes & Kovalchik (2021). arXiv:2110.01527. | Shot IQ vs VACC |
 | Kovalchik et al. (2020). *Space-Time VON CRAMM.* Zelus Analytics. | SQ_t, trajectoires |
 | Sackmann, J. *Match Charting Project.* github.com/JeffSackmann | Source données Phase 0 |
+
+---
+
+## 12. DÉCISIONS D'ARCHITECTURE (ADR)
+
+> Cette section enregistre les décisions structurantes du projet et leur
+> justification. Elle complète la roadmap sans la remplacer : les jalons
+> opérationnels (J8, J9...) restent décrits dans `TODO.md`.
+
+### ADR-001 — Shot_IQ / VACC estimés sur MCP, sans tracking (juin 2026)
+
+**Statut** : ACCEPTÉE. S'applique à Phase 1 (J8, J9) et conditionne Phase 0→2.
+
+**Contexte.** Le découpage `SQ_t = Shot_IQ_t + VACC_t` (§5.3) supposait initialement
+deux sources : `π_p` pour la décision (acquis en J7) et des coordonnées de balle
+(x, y) + cinématique (vitesse, angle, hauteur au filet) pour l'exécution. La question
+posée en J8 était : comment obtenir ces coordonnées, et à quel volume ?
+
+**Décision.** Le POC et la Phase 1 reposent **exclusivement sur le MCP**. Aucune
+dépendance au tracking n'est introduite. Concrètement :
+
+- **Shot_IQ (décision)** est estimé sur le volume MCP complet (~1,28 M points) :
+  `Shot_IQ_t = max_{a ∈ support(π_p)} V(a|s) − V(a_chosen|s)`, où `V(a|s)` est une
+  valeur d'action empirique (Δv_point conditionnel au contexte) et le max est
+  restreint aux actions plausibles selon `π_p` (J7). Ne requiert aucun tracking.
+- **VACC (exécution)** est estimé **par résidu** : `VACC_t = SQ_t − Shot_IQ_t`.
+  Le résidu capture, par construction, ce que la décision n'explique pas — un proxy
+  de la qualité d'exécution, suffisant pour démontrer la séparation décision/exécution
+  qui est la contribution primaire du projet (ΔShotIQ).
+
+**Justification.**
+1. La contribution scientifique différenciante porte sur la **décision** (Shot_IQ),
+   entièrement mesurable sur MCP. Le tracking n'alimenterait que la branche VACC,
+   secondaire pour le POC.
+2. Aucune source libre de coordonnées (x, y) à grande échelle n'existe (Hawk-Eye /
+   données ATP propriétaires). Le tracking par vision ne produirait jamais un volume
+   comparable au MCP.
+3. L'annotation manuelle de coordonnées n'est pas viable en volume pour un projet
+   solo (ordre de grandeur : plusieurs jours par match, données bruitées).
+4. La thèse « séparer dégradation de décision et dégradation d'exécution sous
+   pression » se démontre via le comportement comparé de Shot_IQ et du résidu ; le
+   tracking *valide/affine* le résidu, il ne le *prouve* pas → postérieur au POC.
+
+**Limite assumée.** Le VACC-résidu absorbe aussi le bruit d'estimation de `V(a|s)`
+et la granularité grossière de l'espace d'action MCP. Ce n'est donc pas un VACC
+« propre » mais un proxy, à présenter explicitement comme tel dans tout travail
+scientifique. Deux pièges à neutraliser dans l'implémentation de `V(a|s)` :
+- **Fuite** : l'issue du coup ne doit pas entrer dans la valeur de l'action (sinon
+  Shot_IQ devient circulaire) → estimation hors-échantillon / CV par match.
+- **Sélection** : le max ne se prend que sur le support de `π_p`, jamais sur tout
+  l'espace d'action théorique (sinon comparaison à des coups jamais joués).
+
+**Conséquence sur §8.** Les items « Phase 1-2 — Données tracking » (coordonnées x/y,
+zone d'atterrissage précise, vitesse) ne sont PLUS des prérequis de Phase 1. Ils
+relèvent désormais du backlog de validation externe (voir ADR-002).
+
+### ADR-002 — Pipeline Computer Vision : différé, gardé en backlog produit (juin 2026)
+
+**Statut** : ACCEPTÉE (différé). Réévaluation prévue en Phase 2/3.
+
+**Décision.** Un pipeline de tracking de balle par vision est **explicitement conservé
+au backlog**, hors du chemin critique POC. Architecture cible documentée pour le jour
+où il sera activé :
+- **TrackNetV3** (poids pré-entraînés tennis) — détection de la balle frame par frame.
+- **Homographie du court** — détection des lignes/coins → projection pixels → mètres,
+  donnant (x, y) au sol, direction, profondeur, angle réel. Recalage par plan de caméra.
+- **Vitesse** = Δposition_métrique / Δt (fps connu). **Hauteur au filet / z** : non
+  résoluble en monovue broadcast (nécessiterait 2e vue ou hypothèse balistique fragile)
+  → marquée non disponible en première version.
+- **Jointure MCP** : alignement coup-à-coup vidéo ↔ charting MCP du même match.
+
+**Rôle attendu.** Validation externe du VACC-résidu (ADR-001) sur un échantillon
+ciblé (ex. une finale Roland Garros) : vérifier que le résidu corrèle avec un VACC
+mesuré (placement réel vs intention). Un seul match suffit pour cette corrélation ;
+aucun volume requis.
+
+**Justification du report.** Construire l'outil de validation avant d'avoir la chose
+à valider inverserait l'ordre logique. Le CV est un chantier d'ingénierie vidéo à
+part entière (segmentation des plans, trajectoires trouées, détection de rebond) au
+retour scientifique faible tant que le POC n'est pas établi.
+
+**Note produit.** À terme, le tracking est jugé **nécessaire à la conviction
+commerciale** (un coach attend des trajectoires/zones visibles, pas seulement des
+métriques agrégées). Il est donc un prérequis probable de Phase 3 (produit
+commercial), pas du POC scientifique. À rapprocher de la contrainte licence : la
+Phase 3 impose de toute façon de sourcer des données utilisables commercialement
+(le MCP est CC-BY-NC-SA, §10), arbitrage à mener conjointement.
