@@ -295,11 +295,24 @@ le rapport pré-match 3 blocs (§2), fondé sur les briques Phase 1.
 
 | Jour | Tâche | Fichier principal | Statut |
 |------|-------|-------------------|--------|
-| J11 | Modèle joueur agrégé `PlayerModel` (tendances, valeurs, Shot_IQ/VACC) | `src/models/player_model.py` | ⏳ |
+| J11 | Modèle joueur agrégé `PlayerModel` (tendances, valeurs, Shot_IQ/VACC) | `src/models/player_model.py` | ✅ |
 | J12 | Moteur matchup (zones d'exploitation, risques) | `src/matchup/engine.py` | ⏳ |
 | J13 | Générateur de rapport 3 blocs | `src/matchup/report.py` | ⏳ |
 | J14 | Visualisations (heatmaps service, patterns, pression) | `src/viz/heatmaps.py`, `charts.py` | ⏳ |
 | J15 | Démo matchup bout-en-bout (MVP) | `notebooks/04_matchup_report.ipynb` | ⏳ |
+
+> **Statut J11 (juin 2026)** : ✅ complété.
+> - `player_model.py` : `MatchupReferences` + `build_references` (population : table de coups
+>   avec issue, décisions de service, policy de population — calculées une fois), `PlayerModel`
+>   + `build_player_model` (par joueur, à bas coût).
+> - Agrégats par joueur : tendances de service (J6), `π_p` (J7), **prévisibilité** (entropie de
+>   π_p par contexte), **valeur de service** par contexte, **force de retour** (P(gagne |
+>   direction subie)), **profil pression** Shot_IQ/VACC (J9/J10) avec valeur d'action estimée
+>   en EXCLUANT les matchs du joueur (anti-fuite).
+> - `build_shot_table` (J6) expose désormais `server_name`/`returner_name` (pour la force de retour).
+> - **Validation** (Djokovic) : retour body 48.8% > wide 38% > T 37% (profil de grand retourneur) ;
+>   T = meilleure valeur de service ; SQ < 0 sous pression (exécution dégradée). 3 tests verts
+>   (103 au total).
 
 > **Statut J6 (juin 2026)** : ✅ complété.
 > - `player_policy.py` : `attach_player_identity` (jointure métadonnées, dédoublonnage

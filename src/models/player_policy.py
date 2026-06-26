@@ -119,7 +119,8 @@ def build_shot_table(points: pd.DataFrame, matches: pd.DataFrame) -> pd.DataFram
     if len(points) == 0:
         return pd.DataFrame(
             columns=[
-                "match_id", "Pt", "shot_index", "hitter", "role", "shot_type",
+                "match_id", "Pt", "shot_index", "hitter", "role",
+                "server_name", "returner_name", "shot_type",
                 "direction", "depth", "ending", "serve_num", "serve_side",
                 "is_tiebreak",
             ]
@@ -143,7 +144,8 @@ def build_shot_table(points: pd.DataFrame, matches: pd.DataFrame) -> pd.DataFram
     if len(rally) == 0:
         return pd.DataFrame(
             columns=[
-                "match_id", "Pt", "shot_index", "hitter", "role", "shot_type",
+                "match_id", "Pt", "shot_index", "hitter", "role",
+                "server_name", "returner_name", "shot_type",
                 "direction", "depth", "ending", "serve_num", "serve_side",
                 "is_tiebreak",
             ]
@@ -160,7 +162,8 @@ def build_shot_table(points: pd.DataFrame, matches: pd.DataFrame) -> pd.DataFram
 
     return shots[
         [
-            "match_id", "Pt", "shot_index", "hitter", "role", "shot_type",
+            "match_id", "Pt", "shot_index", "hitter", "role",
+            "server_name", "returner_name", "shot_type",
             "direction", "depth", "ending", "serve_num", "serve_side",
             "is_tiebreak",
         ]

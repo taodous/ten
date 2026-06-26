@@ -86,16 +86,16 @@ Architecture : données → modèles joueur X/Y → moteur matchup → générat
 (CLAUDE.md §6). MVP = un rapport réel, lisible, chaque assertion sourcée par une
 métrique + sa taille d'échantillon.
 
-### J11 — Modèle joueur agrégé `PlayerModel` — `src/models/player_model.py` (à créer)
+### J11 — Modèle joueur agrégé `PlayerModel` — `src/models/player_model.py` ✅
 Couche réutilisable qui assemble tout ce qu'un joueur « est », matériau des 3 blocs.
-- [ ] Agréger par joueur : profil situationnel (J6), policies `π_p` service & échange
-      (J7), valeur de service/retour, profils Shot_IQ/VACC par contexte ET par pression.
-- [ ] Exposer des accès « tendances », « valeurs », « forces/faiblesses » par contexte.
-- [ ] Mise en cache (coûteux : ~1,28 M points) — construction depuis un sous-ensemble
-      de matchs du joueur.
-- [ ] Tests unitaires (agrégats reproductibles sur données synthétiques).
+- [x] Agréger par joueur : profil de service (J6), policy `π_p` (J7), valeur de
+      service + force de retour (J8), profil Shot_IQ/VACC normal vs pression (J9/J10).
+- [x] Exposer prévisibilité (entropie de π_p), valeurs, et forces/faiblesses.
+- [x] `MatchupReferences` (population calculée une fois) + `build_player_model` à bas coût.
+- [x] Tests unitaires (3 : entropie, force de retour, assemblage).
 - **Critère de succès** : `PlayerModel(joueur)` interrogeable, construit pour un
-      joueur réel, exposant tendances + valeurs + Shot_IQ/VACC par contexte/pression.
+      joueur réel. ✅ *(Djokovic : retour body>wide>T, T meilleure valeur service, SQ<0
+      sous pression.)*
 
 ### J12 — Moteur matchup — `src/matchup/engine.py`
 Confronte X et Y pour produire le matériau des Blocs 2 et 3.
@@ -167,3 +167,9 @@ _(Les jalons cochés sont datés ici au fil de l'eau.)_
   (`add_decomposition`, identité à 5.5e-17) + analyse pression (`point_pressure`). Sous
   break point, l'exécution (VACC) se dégrade plus que la décision (Shot_IQ). 2 tests
   verts (100 au total) ; notebook `03` étendu (sections 11→13).
+- 2026-06-26 — Cadrage Phase 2 (J11→J15) : PlayerModel, moteur matchup, rapport 3 blocs,
+  visualisations, démo bout-en-bout.
+- 2026-06-26 — **J11 complété** : `PlayerModel` + `MatchupReferences` (`player_model.py`).
+  Tendances + prévisibilité + valeur service/retour + profil pression Shot_IQ/VACC
+  (anti-fuite : valeur hors matchs du joueur). `build_shot_table` expose server/returner_name.
+  3 tests verts (103 au total).
