@@ -158,14 +158,24 @@ Phase 3 — Produit commercial
 - Travail : implémenter V(s), calculer SQ_t, entraîner un modèle de prédiction d'issue de point
 
 ### Jalons Phase 0 dans l'ordre
-| Jour | Tâche | Fichier principal |
-|------|-------|-------------------|
-| J0 | Setup données MCP + structure projet | `scripts/check_data.py` |
-| J1 | Parser les données brutes MCP | `src/data/loader.py` |
-| J2 | Encoder le score en état de Markov | `src/data/score_parser.py` |
-| J3 | Implémenter V(s) et I(s) | `src/models/markov.py` |
-| J4 | Calculer SQ_t sur un match réel | `src/models/shot_quality.py` |
-| J5 | Validation POC (AUC vs baseline) | `notebooks/02_shot_quality.ipynb` |
+| Jour | Tâche | Fichier principal | Statut |
+|------|-------|-------------------|--------|
+| J0 | Setup données MCP + structure projet | `scripts/check_data.py` | ✅ |
+| J1 | Parser les données brutes MCP | `src/data/loader.py` | ✅ |
+| J2 | Encoder le score en état de Markov | `src/data/score_parser.py` | ⬜ |
+| J3 | Implémenter V(s) et I(s) | `src/models/markov.py` | ⬜ |
+| J4 | Calculer SQ_t sur un match réel | `src/models/shot_quality.py` | ⬜ |
+| J5 | Validation POC (AUC vs baseline) | `notebooks/02_shot_quality.ipynb` | ⬜ |
+
+> **Statut J1 (juin 2026)** : ✅ complété.
+> - `loader.py` : chargement robuste (fichier consolidé ou découpé), typage, séquences non nulles.
+> - `encoder.py` : tokenizer `parse_sequence` (notation réelle MCP) + `classify_point`
+>   (issue, vainqueur, indicateurs) + `derive_point_features` (reconstruit isAce, rallyCount,
+>   isUnforced, Ret, isSvrWinner... absents du CSV brut) + `encode_rally` (format long par coup).
+> - **Validation** : le vainqueur reconstruit reproduit `PtWinner` à **99,99 %** (200k points) ;
+>   28 tests unitaires verts ; notebook `00_data_exploration.ipynb` exécutable de bout en bout.
+> - ⚠️ Subtilité MCP intégrée : `#`/`@` collé au service (sans retour codé) = retour adverse
+>   forcé/manqué → le **serveur gagne** (service gagnant `is_unret`), ≠ faute du serveur.
 
 ---
 
