@@ -6,7 +6,8 @@
 >
 > **Statut Phase 0 : ✅ COMPLÈTE (J0→J5).** Voir `report.txt` et `CLAUDE.md`.
 > **Statut Phase 1 : ✅ COMPLÈTE (J6→J10).**
-> **Prochaine phase : Phase 2 — MVP matchup.**
+> **Statut Phase 2 : ✅ COMPLÈTE (J11→J15).**
+> **Prochaine phase : Phase 3 — Produit commercial (backlog).**
 
 ---
 
@@ -124,12 +125,12 @@ Confronte X et Y pour produire le matériau des Blocs 2 et 3.
 - **Critère de succès** : figures lisibles pour un joueur/matchup. ✅
       *(rendus PNG réels Alcaraz vs Djokovic ; heatmap = 1er service wide/T vs 2e body.)*
 
-### J15 — Démo matchup bout-en-bout — `notebooks/04_matchup_report.ipynb` (à créer)
-- [ ] Produire un rapport complet pour un **matchup réel** (ex. Djokovic vs Nadal),
-      visuels inclus ; vérifications de cohérence / sanity.
-- [ ] Notebook exécutable de bout en bout.
+### J15 — Démo matchup bout-en-bout — `notebooks/04_matchup_report.ipynb` ✅
+- [x] Rapport complet pour un **matchup réel** (Djokovic vs Federer), visuels inclus.
+- [x] Pipeline enchaîné : données → `PlayerModel` X/Y → moteur → rapport 3 blocs + 4 figures.
+- [x] Notebook exécutable de bout en bout (X/Y = joueurs à fort volume de l'échantillon).
 - **Critère de succès (MVP Phase 2)** : rapport pré-match complet (3 blocs + visuels)
-      généré pour un matchup réel, exécutable de bout en bout.
+      généré pour un matchup réel, exécutable de bout en bout. ✅
 
 ---
 
@@ -184,3 +185,6 @@ _(Les jalons cochés sont datés ici au fil de l'eau.)_
 - 2026-06-26 — **J14 complété** : visualisations (`viz/heatmaps.py`, `viz/charts.py` :
   heatmap service, force de retour, pression Shot_IQ/VACC, impact matchup, trajectoire).
   Figures matplotlib intégrables ; rendus PNG réels validés. 5 tests verts (119 au total).
+- 2026-06-26 — **J15 complété — Phase 2 COMPLÈTE** : démo MVP bout-en-bout
+  (`notebooks/04_matchup_report.ipynb`). Pipeline données → PlayerModel X/Y → moteur →
+  rapport 3 blocs + 4 figures. Validé Djokovic vs Federer. Notebook exécutable (119 tests verts).

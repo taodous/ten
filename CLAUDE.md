@@ -299,7 +299,7 @@ le rapport pré-match 3 blocs (§2), fondé sur les briques Phase 1.
 | J12 | Moteur matchup (zones d'exploitation, risques) | `src/matchup/engine.py` | ✅ |
 | J13 | Générateur de rapport 3 blocs | `src/matchup/report.py` | ✅ |
 | J14 | Visualisations (heatmaps service, patterns, pression) | `src/viz/heatmaps.py`, `charts.py` | ✅ |
-| J15 | Démo matchup bout-en-bout (MVP) | `notebooks/04_matchup_report.ipynb` | ⏳ |
+| J15 | Démo matchup bout-en-bout (MVP) | `notebooks/04_matchup_report.ipynb` | ✅ |
 
 > **Statut J11 (juin 2026)** : ✅ complété.
 > - `player_model.py` : `MatchupReferences` + `build_references` (population : table de coups
@@ -345,6 +345,21 @@ le rapport pré-match 3 blocs (§2), fondé sur les briques Phase 1.
 >   wide/T (body 11%) vs 2e service body 34% (pattern réel). 5 tests verts headless (Agg),
 >   119 au total.
 > - ⚠️ Grille de zones de court fine (§7) non tracée : nécessite le tracking (backlog ADR-002).
+
+> **Statut J15 (juin 2026)** : ✅ complété — **Phase 2 terminée**.
+> - `notebooks/04_matchup_report.ipynb` : démo MVP bout-en-bout (données → `PlayerModel` X/Y
+>   → moteur matchup → rapport 3 blocs + visuels), exécutable de bout en bout. X/Y choisis
+>   parmi les joueurs à fort volume de l'échantillon (robustesse d'exécution).
+> - **Validation** : Djokovic (X) vs Federer (Y) — exploit = 2e service body de Federer
+>   (edge +0.084) ; risque = 2e service body de Djokovic (edge +0.054). Rapport + 4 figures rendus.
+
+### 🎯 Phase 2 (MVP matchup) : COMPLÈTE (J11→J15)
+Du modèle joueur (`PlayerModel`, J11) au rapport pré-match complet : moteur matchup
+(J12), générateur de rapport 3 blocs (J13), visualisations (J14), démo bout-en-bout
+(J15). 119 tests verts, notebook `04` exécutable. Pipeline produit opérationnel :
+données → modèles X/Y → zones d'exploitation/risques → rapport sourcé + visuels.
+Prochaine étape : **Phase 3 — Produit commercial** (sourcing données commerciales +
+tracking, ADR-002 ; ⚠️ licence MCP non-commerciale, §10).
 
 > **Statut J6 (juin 2026)** : ✅ complété.
 > - `player_policy.py` : `attach_player_identity` (jointure métadonnées, dédoublonnage
