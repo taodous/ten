@@ -1,0 +1,124 @@
+"""Tests des séquences tactiques (`src/models/sequences.py`, J20).
+
+Couvre la trajectoire de valeur par coup (télescopage), l'orientation vers le
+joueur de référence, la valeur de séquence agrégée et la décomposition portée.
+"""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from src.models import player_policy as pp
+from src.models import sequences, shot_quality
+
+
+def _matches():
+    return pd.DataFrame(
+        {
+            "match_id": ["m"],
+            "Player 1": ["Alice"],
+            "Player 2": ["Bob"],
+        }
+    )
+
+
+def _points():
+    # Alice = Player1 (sert Pt1, Pt2) ; Bob = Player2 (sert Pt3).
+    return pd.DataFrame(
+        {
+            "match_id": ["m"] * 3,
+            "Pt": [1, 2, 3],
+            "Set1": [0, 0, 0], "Set2": [0, 0, 0],
+            "Gm1": [0, 1, 2], "Gm2": [0, 0, 0],
+            "Pts": ["0-0", "0-0", "0-0"],
+            "TbSet": [0, 0, 0],
+            "Svr": [1, 1, 2],
+            # Pt1 : Alice sert et gagne (winner au coup 3, impair = serveur).
+            # Pt2 : Alice sert, faute non-forcée d'Alice au coup 5 -> Bob gagne.
+            # Pt3 : Bob sert et gagne (winner au coup 3).
+            "1st": ["4f1b3*", "4f1b3f1b3@", "4b3f1*"],
+            "2nd": ["", "", ""],
+            "PtWinner": [1, 2, 2],
+        }
+    )
+
+
+def test_shot_value_table_telescopes_per_point():
+    pts = _points()
+    model = shot_quality.RallyValueModel(min_samples=1).fit(pts)
+    vt = sequences.shot_value_table(pts, p1_serve=0.65, p1_return=0.40, model=model)
+    for pt, g in vt.groupby("Pt"):
+        row = pts[pts["Pt"] == pt].iloc[0]
+        server_won = 1.0 if row["PtWinner"] == row["Svr"] else 0.0
+        assert g["dv"].sum() == pytest.approx(server_won - model.base)
+
+
+def test_terminal_shot_positive_for_the_point_winner():
+    pts = _points()
+    vt = sequences.shot_value_table(pts, p1_serve=0.65, p1_return=0.40)
+    for pt, g in vt.groupby("Pt"):
+        winner = int(pts[pts["Pt"] == pt].iloc[0]["PtWinner"])
+        term = g.sort_values("shot_index0").iloc[-1]
+        dv_winner = term["dv"] if int(term["server"]) == winner else -term["dv"]
+        assert dv_winner > 0                      # le coup décisif profite au vainqueur
+
+
+def _valued():
+    pts, mts = _points(), _matches()
+    shots = pp.build_shot_table(pts, mts)
+    vt = sequences.shot_value_table(pts, p1_serve=0.65, p1_return=0.40)
+    return sequences.attach_context(vt, shots, pts), pts
+
+
+def test_extract_pairs_seq_value_and_reference_filter():
+    valued, _ = _valued()
+    pairs = sequences.extract_pairs(valued, "Alice")
+    assert len(pairs) > 0
+    assert (pairs["reference"] == "Alice").all()
+    # Valeur de séquence = somme des deux Δv orientés.
+    assert np.allclose(pairs["seq_value"], pairs["dv_1"] + pairs["dv_2"])
+    # Le premier coup de chaque paire est bien frappé par la référence.
+    hits = valued.set_index(["match_id", "Pt", "shot_index0"])["hitter"]
+    for r in pairs.itertuples():
+        assert hits.loc[(r.match_id, r.Pt, r.shot_index0)] == "Alice"
+
+
+def test_reference_orientation_flips_value():
+    valued, _ = _valued()
+    # Coup d'Alice servant (Pt1, shot 0). Orienté Alice = +dv ; orienté Bob = -dv.
+    serve = valued[(valued["Pt"] == 1) & (valued["shot_index0"] == 0)].iloc[0]
+    pairs_a = sequences.extract_pairs(valued, "Alice")
+    pa = pairs_a[(pairs_a["Pt"] == 1) & (pairs_a["shot_index0"] == 0)].iloc[0]
+    assert pa["dv_1"] == pytest.approx(serve["dv"])           # Alice a servi -> +dv
+    # Pour Bob (retourneur ici), ce coup ne démarre aucune paire (1er coup != Bob).
+    pairs_b = sequences.extract_pairs(valued, "Bob")
+    assert ((pairs_b["Pt"] == 1) & (pairs_b["shot_index0"] == 0)).sum() == 0
+    # Mais le retour de Bob (Pt1, shot 1) démarre une paire orientée Bob = +dv,
+    # alors qu'orienté Alice ce même coup est négatif (-dv).
+    ret = valued[(valued["Pt"] == 1) & (valued["shot_index0"] == 1)].iloc[0]
+    pb = pairs_b[(pairs_b["Pt"] == 1) & (pairs_b["shot_index0"] == 1)].iloc[0]
+    assert pb["dv_1"] == pytest.approx(-ret["dv"])            # Bob retourne -> oriente -dv serveur
+
+
+def test_attach_pair_decomposition_and_summary():
+    valued, _ = _valued()
+    pairs = sequences.extract_pairs(valued, "Alice")
+    # Décomposition synthétique par coup (identité SQ = VACC - Shot_IQ respectée).
+    decomp = pairs[["match_id", "Pt", "shot_index0"]].copy()
+    decomp["shot_iq"] = 0.02
+    decomp["vacc"] = 0.05
+    decomp["sq"] = decomp["vacc"] - decomp["shot_iq"]
+    out = sequences.attach_pair_decomposition(pairs, decomp)
+    assert {"shot_iq_1", "vacc_1", "sq_1"} <= set(out.columns)
+    assert np.allclose(out["sq_1"], out["vacc_1"] - out["shot_iq_1"])
+    # Agrégation par compétence du coup de référence.
+    summ = sequences.summarize_pairs(pairs, ["skill_1"], min_count=1)
+    assert {"skill_1", "n", "mean_value"} <= set(summ.columns)
+    assert summ["n"].sum() == len(pairs)
+
+
+def test_extract_pairs_empty():
+    empty = pd.DataFrame(columns=["match_id", "Pt", "shot_index0", "hitter", "server_name", "dv"])
+    out = sequences.extract_pairs(empty, "Alice")
+    assert len(out) == 0
+    assert list(out.columns) == sequences.PAIR_COLS
