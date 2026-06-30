@@ -84,16 +84,21 @@ def render_opponent_profile(model_y: PlayerModel) -> str:
                 f"{_predictability_label(ent)}."
             )
 
-    lines += ["", "## Retour — force par direction de service subie"]
+    lines += ["", "## Retour — force par type de service et direction subie"]
     rv = model_y.return_value
     if len(rv) == 0:
         lines.append("- (données de retour insuffisantes)")
     else:
-        for r in rv.sort_values("win_rate", ascending=False).itertuples():
-            lines.append(
-                f"- **{DIRECTION_FR.get(r.direction, r.direction)}** : "
-                f"{_pct(r.win_rate)} de points gagnés en retour (n={int(r.n)})."
+        num_fr = {"1st": "1er service", "2nd": "2e service"}
+        for num in ["1st", "2nd"]:
+            sub = rv[rv["serve_num"] == num].sort_values("win_rate", ascending=False)
+            if len(sub) == 0:
+                continue
+            dirs = ", ".join(
+                f"{DIRECTION_FR.get(r.direction, r.direction)} {_pct(r.win_rate)} (n={int(r.n)})"
+                for r in sub.itertuples()
             )
+            lines.append(f"- **{num_fr.get(num, num)}** : {dirs} de points gagnés en retour.")
 
     lines += ["", "## Pression — décision vs exécution"]
     pp_df = model_y.pressure_profile.set_index("high_pressure")
@@ -124,8 +129,9 @@ def _format_situations(df: pd.DataFrame, server_action: str, verb: str, top_n: i
         out.append(
             f"- Quand **{r.server}** sert **{direction}** en **{r.context}** "
             f"({_pct(r.serve_freq)}, n={int(r.n_serve)}), **{r.returner}** {verb} "
-            f"**{_pct(r.return_win_rate)}** (vs {_pct(r.return_baseline)} en moyenne, "
-            f"{_signed_pts(r.edge)}, n={int(r.n_return)})."
+            f"**{_pct(r.return_win_rate)}** (sa moyenne sur ce type de service : "
+            f"{_pct(r.return_baseline)} ; avantage net {_signed_pts(r.edge)} vs un "
+            f"retourneur moyen, n={int(r.n_return)})."
         )
     return out
 

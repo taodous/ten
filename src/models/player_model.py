@@ -85,7 +85,14 @@ class PlayerModel:
         serve_policy: policy `π_p` de direction de service (J7).
         serve_predictability: entropie de `π_p` par contexte (basse = prévisible).
         serve_value: valeur de ses services par contexte/direction (J8).
-        return_value: force de retour par direction de service subie (J8).
+        return_value: force de retour par TYPE de service (1st/2nd) × direction
+            subie (J8). La stratification par `serve_num` est essentielle : sans
+            elle, le corps — massivement un 2e service, donc plus lent — affiche
+            un taux de retour structurellement élevé qui se confond avec une
+            vraie faiblesse adverse (artefact, pas du signal de matchup).
+        return_value_pop: même table mais sur TOUS les retourneurs (population).
+            Sert de référence pour isoler l'avantage PROPRE au joueur (le corps
+            étant mieux retourné par tout le monde, on retranche cet effet moyen).
         pressure_profile: Shot_IQ / VACC moyens, normal vs pression (J9/J10).
     """
 
@@ -97,6 +104,7 @@ class PlayerModel:
     serve_predictability: pd.DataFrame
     serve_value: pd.DataFrame
     return_value: pd.DataFrame
+    return_value_pop: pd.DataFrame
     pressure_profile: pd.DataFrame
 
 
@@ -127,16 +135,45 @@ def _serve_value(player_serves: pd.DataFrame) -> pd.DataFrame:
     return g.sort_values(SERVE_CONTEXT + ["win_rate"], ascending=[True, True, False]).reset_index(drop=True)
 
 
+_RETURN_COLS = ["serve_num", "direction", "n", "win_rate"]
+
+
+def _return_value_table(faced: pd.DataFrame) -> pd.DataFrame:
+    """Agrège une table de retours (shot_index==0) par TYPE de service × direction.
+
+    Args:
+        faced: coups de service subis, avec `serve_num`, `direction`, `striker_won`.
+
+    Returns:
+        DataFrame : serve_num (1st/2nd), direction, n, win_rate (part de points
+        gagnés par le retourneur).
+    """
+    if len(faced) == 0:
+        return pd.DataFrame(columns=_RETURN_COLS)
+    # striker_won est ici l'issue du SERVEUR ; le retourneur gagne = 1 - striker_won.
+    faced = faced.assign(returner_won=1.0 - faced["striker_won"])
+    g = (
+        faced.groupby(["serve_num", "direction"])["returner_won"]
+        .agg(n="size", win_rate="mean")
+        .reset_index()
+    )
+    return g.sort_values(["serve_num", "win_rate"], ascending=[True, False]).reset_index(drop=True)
+
+
 def _return_value(shots: pd.DataFrame, player: str) -> pd.DataFrame:
-    """Force de retour : P(le joueur gagne le point | direction de service subie).
+    """Force de retour du joueur, stratifiée par TYPE de service × direction subie.
+
+    La stratification par `serve_num` neutralise le confondant 1er/2e service :
+    le corps est majoritairement un 2e service (plus lent, mieux retourné par
+    construction). Sans stratifier, son taux de retour élevé n'est qu'une ombre
+    du « c'est un 2e service », pas une faiblesse directionnelle de l'adversaire.
 
     Args:
         shots: table de coups de population avec issue et `returner_name`.
         player: joueur considéré comme retourneur.
 
     Returns:
-        DataFrame : direction (de service subie), n, win_rate (part de points
-        gagnés par le retourneur).
+        DataFrame : serve_num, direction, n, win_rate.
     """
     faced = shots[
         (shots["shot_index"] == 0)
@@ -144,12 +181,28 @@ def _return_value(shots: pd.DataFrame, player: str) -> pd.DataFrame:
         & shots["direction"].isin(pp.SERVE_DIR_VOCAB)
         & shots["striker_won"].notna()
     ].copy()
-    if len(faced) == 0:
-        return pd.DataFrame(columns=["direction", "n", "win_rate"])
-    # striker_won est ici l'issue du SERVEUR ; le retourneur gagne = 1 - striker_won.
-    faced["returner_won"] = 1.0 - faced["striker_won"]
-    g = faced.groupby("direction")["returner_won"].agg(n="size", win_rate="mean").reset_index()
-    return g.sort_values("win_rate", ascending=False).reset_index(drop=True)
+    return _return_value_table(faced)
+
+
+def _return_value_population(shots: pd.DataFrame) -> pd.DataFrame:
+    """Force de retour de la POPULATION (tous retourneurs) par type × direction.
+
+    Référence pour isoler l'avantage propre à un joueur : si le corps est mieux
+    retourné par tout le monde (effet structurel), on le retranche pour ne garder
+    que le différentiel spécifique au matchup.
+
+    Args:
+        shots: table de coups de population avec issue.
+
+    Returns:
+        DataFrame : serve_num, direction, n, win_rate (sur tous les retourneurs).
+    """
+    faced = shots[
+        (shots["shot_index"] == 0)
+        & shots["direction"].isin(pp.SERVE_DIR_VOCAB)
+        & shots["striker_won"].notna()
+    ].copy()
+    return _return_value_table(faced)
 
 
 def _pressure_profile(
@@ -250,5 +303,6 @@ def build_player_model(
         serve_predictability=_serve_predictability(serve_policy),
         serve_value=_serve_value(own_serves),
         return_value=_return_value(shots, player),
+        return_value_pop=_return_value_population(shots),
         pressure_profile=_pressure_profile(player, references, points),
     )

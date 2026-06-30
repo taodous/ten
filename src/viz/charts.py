@@ -32,13 +32,20 @@ def return_strength_chart(model: PlayerModel, ax: "plt.Axes | None" = None) -> "
     Returns:
         Figure matplotlib.
     """
-    rv = model.return_value.sort_values("win_rate", ascending=False)
+    # Stratifié par type de service : éviter de re-confondre 1er/2e (le corps
+    # est surtout un 2e service, mieux retourné par construction).
+    num_short = {"1st": "1er", "2nd": "2e"}
+    rv = model.return_value.sort_values(["serve_num", "win_rate"], ascending=[True, False])
     if ax is None:
-        fig, ax = plt.subplots(figsize=(6, 3.4))
+        fig, ax = plt.subplots(figsize=(6.4, 3.4))
     else:
         fig = ax.figure
-    labels = [_DIRECTION_LABELS.get(d, d) for d in rv["direction"]]
-    ax.bar(labels, rv["win_rate"], color="steelblue")
+    labels = [
+        f"{_DIRECTION_LABELS.get(r.direction, r.direction)}\n{num_short.get(r.serve_num, r.serve_num)}"
+        for r in rv.itertuples()
+    ]
+    colors = ["steelblue" if r.serve_num == "1st" else "darkorange" for r in rv.itertuples()]
+    ax.bar(labels, rv["win_rate"], color=colors)
     base = (rv["win_rate"] * rv["n"]).sum() / rv["n"].sum() if rv["n"].sum() else np.nan
     if not np.isnan(base):
         ax.axhline(base, ls="--", c="k", lw=0.8, label=f"moyenne {100 * base:.0f}%")

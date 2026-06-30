@@ -12,13 +12,15 @@ from src.matchup import engine
 from src.models.player_model import PlayerModel
 
 
-def _model(player, serve_dirs, return_rates, pressure=None):
-    """Construit un PlayerModel minimal pour le moteur.
+def _model(player, serve_dirs, return_rates, pop_rates=None, pressure=None):
+    """Construit un PlayerModel minimal pour le moteur (contexte deuce/2nd).
 
     Args:
         player: nom.
         serve_dirs: dict {direction: (freq, n)} pour le contexte deuce/2nd.
-        return_rates: dict {direction: (win_rate, n)} de force de retour.
+        return_rates: dict {direction: (win_rate, n)} de force de retour (2e service).
+        pop_rates: dict {direction: (win_rate, n)} de retour de la POPULATION
+            (2e service) ; défaut = `return_rates` (aucun effet structurel).
         pressure: liste de lignes pression optionnelle.
     """
     n_group = sum(n for _, n in serve_dirs.values())
@@ -35,7 +37,12 @@ def _model(player, serve_dirs, return_rates, pressure=None):
           "top_direction": top[0], "top_prob": top[1][0]}]
     )
     return_value = pd.DataFrame(
-        [{"direction": d, "n": n, "win_rate": wr} for d, (wr, n) in return_rates.items()]
+        [{"serve_num": "2nd", "direction": d, "n": n, "win_rate": wr}
+         for d, (wr, n) in return_rates.items()]
+    )
+    return_value_pop = pd.DataFrame(
+        [{"serve_num": "2nd", "direction": d, "n": n, "win_rate": wr}
+         for d, (wr, n) in (pop_rates or return_rates).items()]
     )
     pp_df = pd.DataFrame(
         pressure
@@ -48,16 +55,19 @@ def _model(player, serve_dirs, return_rates, pressure=None):
         player=player, n_serves=n_group, n_returns=int(return_value["n"].sum()),
         serve_profile=serve_profile, serve_policy=None, serve_predictability=serve_pred,
         serve_value=pd.DataFrame(columns=["serve_side", "serve_num", "direction", "n", "win_rate"]),
-        return_value=return_value, pressure_profile=pp_df,
+        return_value=return_value, return_value_pop=return_value_pop, pressure_profile=pp_df,
     )
 
 
 def _x_and_y():
-    # X retourne bien le body (0.50 vs baseline 0.40) ; Y retourne bien le body (0.55 vs 0.45).
+    # X/Y sur-performent sur le body AU-DELÀ de l'effet structurel de la population :
+    # population body 0.45 / wide 0.35 (le body est mieux retourné par tous) ;
+    # X body 0.50 / wide 0.30 -> avantage net body = (0.50-0.40) - (0.45-0.40) = +0.05.
+    pop = {"body": (0.45, 1000), "wide": (0.35, 1000)}
     x = _model("X", serve_dirs={"body": (0.5, 60), "wide": (0.5, 60)},
-               return_rates={"body": (0.50, 100), "wide": (0.30, 100)})
+               return_rates={"body": (0.50, 100), "wide": (0.30, 100)}, pop_rates=pop)
     y = _model("Y", serve_dirs={"body": (0.5, 60), "wide": (0.5, 60)},
-               return_rates={"body": (0.55, 100), "wide": (0.35, 100)})
+               return_rates={"body": (0.55, 100), "wide": (0.35, 100)}, pop_rates=pop)
     return x, y
 
 
@@ -65,6 +75,21 @@ def test_returner_baseline_weighted():
     x, _ = _x_and_y()
     # (0.50*100 + 0.30*100) / 200 = 0.40.
     assert engine._returner_baseline(x) == pytest.approx(0.40)
+
+
+def test_structural_body_advantage_not_surfaced():
+    """Le corps mieux retourné par TOUT LE MONDE ne doit PAS remonter (artefact)."""
+    # X reproduit exactement l'avantage body de la population -> edge net = 0.
+    pop = {"body": (0.50, 1000), "wide": (0.30, 1000)}
+    x = _model("X", serve_dirs={"body": (0.5, 60), "wide": (0.5, 60)},
+               return_rates={"body": (0.50, 100), "wide": (0.30, 100)}, pop_rates=pop)
+    y = _model("Y", serve_dirs={"body": (0.5, 60), "wide": (0.5, 60)},
+               return_rates={"body": (0.50, 100), "wide": (0.30, 100)}, pop_rates=pop)
+    mu = engine.build_matchup(x, y, min_serve=20, min_return=20, min_freq=0.15)
+    body = mu.exploit[mu.exploit["serve_direction"] == "body"].iloc[0]
+    assert body["edge"] == pytest.approx(0.0)
+    # Aucune opportunité à edge > 0 : l'avantage body était purement structurel.
+    assert (mu.exploit["edge"] <= 0).all()
 
 
 def test_exploit_surfaces_attackable_direction():
