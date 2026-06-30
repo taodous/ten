@@ -37,11 +37,11 @@ def _model(player, serve_dirs, return_rates, pop_rates=None, pressure=None):
           "top_direction": top[0], "top_prob": top[1][0]}]
     )
     return_value = pd.DataFrame(
-        [{"serve_num": "2nd", "direction": d, "n": n, "win_rate": wr}
+        [{"serve_side": "deuce", "serve_num": "2nd", "direction": d, "n": n, "win_rate": wr}
          for d, (wr, n) in return_rates.items()]
     )
     return_value_pop = pd.DataFrame(
-        [{"serve_num": "2nd", "direction": d, "n": n, "win_rate": wr}
+        [{"serve_side": "deuce", "serve_num": "2nd", "direction": d, "n": n, "win_rate": wr}
          for d, (wr, n) in (pop_rates or return_rates).items()]
     )
     pp_df = pd.DataFrame(
@@ -69,6 +69,81 @@ def _x_and_y():
     y = _model("Y", serve_dirs={"body": (0.5, 60), "wide": (0.5, 60)},
                return_rates={"body": (0.55, 100), "wide": (0.35, 100)}, pop_rates=pop)
     return x, y
+
+
+def _model_two_sides(player, serve_rows, return_rows, pop_rows):
+    """PlayerModel couvrant plusieurs contextes (side × num) — pour tester l'anti-doublons.
+
+    Args:
+        player: nom.
+        serve_rows: list de (side, num, direction, freq, n, n_group).
+        return_rows: list de (side, num, direction, win_rate, n).
+        pop_rows: list de (side, num, direction, win_rate, n).
+    """
+    serve_profile = pd.DataFrame(
+        [{"serve_side": s, "serve_num": nu, "direction": d, "freq": f, "n": n, "n_group": ng}
+         for (s, nu, d, f, n, ng) in serve_rows]
+    )
+    serve_pred = pd.DataFrame(
+        [{"serve_side": s, "serve_num": nu, "entropy": 1.0, "top_direction": "body", "top_prob": 0.5}
+         for (s, nu) in {(s, nu) for (s, nu, *_ ) in serve_rows}]
+    )
+    rv_cols = ["serve_side", "serve_num", "direction", "win_rate", "n"]
+    return_value = pd.DataFrame(
+        [{"serve_side": s, "serve_num": nu, "direction": d, "win_rate": wr, "n": n}
+         for (s, nu, d, wr, n) in return_rows],
+        columns=rv_cols,
+    )
+    return_value_pop = pd.DataFrame(
+        [{"serve_side": s, "serve_num": nu, "direction": d, "win_rate": wr, "n": n}
+         for (s, nu, d, wr, n) in pop_rows],
+        columns=rv_cols,
+    )
+    pp_df = pd.DataFrame(
+        [{"high_pressure": False, "n": 100, "shot_iq_cost": 0.01, "vacc": 0.03, "sq": 0.02},
+         {"high_pressure": True, "n": 30, "shot_iq_cost": 0.02, "vacc": 0.00, "sq": -0.02}]
+    )
+    n_ret = int(return_value["n"].sum()) if len(return_value) else 0
+    return PlayerModel(
+        player=player, n_serves=int(serve_profile["n"].sum()), n_returns=n_ret,
+        serve_profile=serve_profile, serve_policy=None, serve_predictability=serve_pred,
+        serve_value=pd.DataFrame(columns=["serve_side", "serve_num", "direction", "n", "win_rate"]),
+        return_value=return_value, return_value_pop=return_value_pop, pressure_profile=pp_df,
+    )
+
+
+def test_no_duplicated_return_cells_across_serve_sides():
+    """J16 — deux contextes de service distincts ne doivent PAS partager une cellule
+    de retour grossière (chiffres identiques). Échouait avec une clé (serve_num,
+    direction) ; passe avec la clé complète (serve_side, serve_num, direction)."""
+    # Y sert body des deux côtés en 2e service ; X retourne mieux le body côté deuce
+    # (0.55) que côté ad (0.40). Population neutre (pas d'effet structurel).
+    serve_rows = [
+        ("deuce", "2nd", "body", 0.6, 60, 100), ("deuce", "2nd", "wide", 0.4, 40, 100),
+        ("ad", "2nd", "body", 0.6, 60, 100), ("ad", "2nd", "wide", 0.4, 40, 100),
+    ]
+    y = _model_two_sides("Y", serve_rows, return_rows=[], pop_rows=[])  # Y ne retourne pas ici
+    x_return = [
+        ("deuce", "2nd", "body", 0.55, 100), ("deuce", "2nd", "wide", 0.45, 100),
+        ("ad", "2nd", "body", 0.40, 100), ("ad", "2nd", "wide", 0.50, 100),
+    ]
+    x_pop = [
+        ("deuce", "2nd", "body", 0.50, 1000), ("deuce", "2nd", "wide", 0.50, 1000),
+        ("ad", "2nd", "body", 0.50, 1000), ("ad", "2nd", "wide", 0.50, 1000),
+    ]
+    x = _model_two_sides("X", serve_rows, return_rows=x_return, pop_rows=x_pop)
+
+    ex = engine.find_exploitation_zones(x, y, min_serve=20, min_return=20, min_freq=0.15)
+    body = ex[ex["serve_direction"] == "body"]
+    # Deux assertions body (deuce + ad), avec des taux de retour DISTINCTS.
+    assert set(body["context"]) == {"deuce/2nd", "ad/2nd"}
+    rates = body.set_index("context")["return_win_rate"]
+    assert rates["deuce/2nd"] == pytest.approx(0.55)
+    assert rates["ad/2nd"] == pytest.approx(0.40)
+    assert rates["deuce/2nd"] != rates["ad/2nd"]
+    # Aucune paire d'assertions n'est un doublon (mêmes return_win_rate, edge, n_return).
+    keys = list(zip(ex["return_win_rate"].round(9), ex["edge"].round(9), ex["n_return"]))
+    assert len(keys) == len(set(keys))
 
 
 def test_returner_baseline_weighted():

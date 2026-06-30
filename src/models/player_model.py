@@ -85,11 +85,12 @@ class PlayerModel:
         serve_policy: policy `π_p` de direction de service (J7).
         serve_predictability: entropie de `π_p` par contexte (basse = prévisible).
         serve_value: valeur de ses services par contexte/direction (J8).
-        return_value: force de retour par TYPE de service (1st/2nd) × direction
-            subie (J8). La stratification par `serve_num` est essentielle : sans
-            elle, le corps — massivement un 2e service, donc plus lent — affiche
-            un taux de retour structurellement élevé qui se confond avec une
-            vraie faiblesse adverse (artefact, pas du signal de matchup).
+        return_value: force de retour par CONTEXTE de service (côté × balle) ×
+            direction subie (J8/J16). La stratification par `serve_num` neutralise
+            le confondant 1er/2e service (le corps, surtout un 2e service plus
+            lent, est mieux retourné par construction) ; l'ajout du `serve_side`
+            (J16) donne à chaque assertion du moteur sa propre sous-population et
+            supprime les cellules de retour dupliquées.
         return_value_pop: même table mais sur TOUS les retourneurs (population).
             Sert de référence pour isoler l'avantage PROPRE au joueur (le corps
             étant mieux retourné par tout le monde, on retranche cet effet moyen).
@@ -135,17 +136,27 @@ def _serve_value(player_serves: pd.DataFrame) -> pd.DataFrame:
     return g.sort_values(SERVE_CONTEXT + ["win_rate"], ascending=[True, True, False]).reset_index(drop=True)
 
 
-_RETURN_COLS = ["serve_num", "direction", "n", "win_rate"]
+# Contexte de retour = contexte de service complet (J16). Conditionner sur le
+# côté ET la balle évite que plusieurs assertions de service (ex. deuce/2nd-body
+# et ad/2nd-body) ne partagent la MÊME cellule de retour grossière et n'affichent
+# des chiffres identiques (cause racine des cellules dupliquées de `_confront`).
+RETURN_CONTEXT = ["serve_side", "serve_num"]
+_RETURN_COLS = RETURN_CONTEXT + ["direction", "n", "win_rate"]
 
 
 def _return_value_table(faced: pd.DataFrame) -> pd.DataFrame:
-    """Agrège une table de retours (shot_index==0) par TYPE de service × direction.
+    """Agrège une table de retours (shot_index==0) par CONTEXTE de service × direction.
+
+    Le contexte = côté (deuce/ad) × balle (1er/2e), soit la même granularité que
+    les assertions du moteur de matchup. Sans le côté, deuce et ad d'une même
+    balle/direction retombent sur une cellule unique → chiffres dupliqués (J16).
 
     Args:
-        faced: coups de service subis, avec `serve_num`, `direction`, `striker_won`.
+        faced: coups de service subis, avec `serve_side`, `serve_num`,
+            `direction`, `striker_won`.
 
     Returns:
-        DataFrame : serve_num (1st/2nd), direction, n, win_rate (part de points
+        DataFrame : serve_side, serve_num, direction, n, win_rate (part de points
         gagnés par le retourneur).
     """
     if len(faced) == 0:
@@ -153,27 +164,27 @@ def _return_value_table(faced: pd.DataFrame) -> pd.DataFrame:
     # striker_won est ici l'issue du SERVEUR ; le retourneur gagne = 1 - striker_won.
     faced = faced.assign(returner_won=1.0 - faced["striker_won"])
     g = (
-        faced.groupby(["serve_num", "direction"])["returner_won"]
+        faced.groupby(RETURN_CONTEXT + ["direction"])["returner_won"]
         .agg(n="size", win_rate="mean")
         .reset_index()
     )
-    return g.sort_values(["serve_num", "win_rate"], ascending=[True, False]).reset_index(drop=True)
+    return g.sort_values(RETURN_CONTEXT + ["win_rate"], ascending=[True, True, False]).reset_index(drop=True)
 
 
 def _return_value(shots: pd.DataFrame, player: str) -> pd.DataFrame:
-    """Force de retour du joueur, stratifiée par TYPE de service × direction subie.
+    """Force de retour du joueur, stratifiée par CONTEXTE de service × direction.
 
-    La stratification par `serve_num` neutralise le confondant 1er/2e service :
-    le corps est majoritairement un 2e service (plus lent, mieux retourné par
-    construction). Sans stratifier, son taux de retour élevé n'est qu'une ombre
-    du « c'est un 2e service », pas une faiblesse directionnelle de l'adversaire.
+    Stratifiée par côté × balle (J16) : neutralise le confondant 1er/2e service
+    (le corps, surtout un 2e service plus lent, est mieux retourné par construction)
+    ET distingue le côté deuce du côté ad, sans quoi des assertions de contextes
+    différents afficheraient des chiffres de retour identiques.
 
     Args:
         shots: table de coups de population avec issue et `returner_name`.
         player: joueur considéré comme retourneur.
 
     Returns:
-        DataFrame : serve_num, direction, n, win_rate.
+        DataFrame : serve_side, serve_num, direction, n, win_rate.
     """
     faced = shots[
         (shots["shot_index"] == 0)
@@ -185,17 +196,18 @@ def _return_value(shots: pd.DataFrame, player: str) -> pd.DataFrame:
 
 
 def _return_value_population(shots: pd.DataFrame) -> pd.DataFrame:
-    """Force de retour de la POPULATION (tous retourneurs) par type × direction.
+    """Force de retour de la POPULATION (tous retourneurs) par contexte × direction.
 
     Référence pour isoler l'avantage propre à un joueur : si le corps est mieux
     retourné par tout le monde (effet structurel), on le retranche pour ne garder
-    que le différentiel spécifique au matchup.
+    que le différentiel spécifique au matchup. Même granularité (côté × balle)
+    que `_return_value`.
 
     Args:
         shots: table de coups de population avec issue.
 
     Returns:
-        DataFrame : serve_num, direction, n, win_rate (sur tous les retourneurs).
+        DataFrame : serve_side, serve_num, direction, n, win_rate (tous retourneurs).
     """
     faced = shots[
         (shots["shot_index"] == 0)

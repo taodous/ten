@@ -33,9 +33,15 @@ def return_strength_chart(model: PlayerModel, ax: "plt.Axes | None" = None) -> "
         Figure matplotlib.
     """
     # Stratifié par type de service : éviter de re-confondre 1er/2e (le corps
-    # est surtout un 2e service, mieux retourné par construction).
+    # est surtout un 2e service, mieux retourné par construction). On agrège les
+    # côtés (deuce/ad) pour ce résumé visuel — le détail par côté sert au moteur.
     num_short = {"1st": "1er", "2nd": "2e"}
-    rv = model.return_value.sort_values(["serve_num", "win_rate"], ascending=[True, False])
+    src = model.return_value
+    rv = src.assign(_w=src["win_rate"] * src["n"]).groupby(
+        ["serve_num", "direction"], as_index=False
+    ).agg(n=("n", "sum"), _w=("_w", "sum"))
+    rv["win_rate"] = rv["_w"] / rv["n"]
+    rv = rv.sort_values(["serve_num", "win_rate"], ascending=[True, False])
     if ax is None:
         fig, ax = plt.subplots(figsize=(6.4, 3.4))
     else:

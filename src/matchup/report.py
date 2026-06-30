@@ -89,9 +89,15 @@ def render_opponent_profile(model_y: PlayerModel) -> str:
     if len(rv) == 0:
         lines.append("- (données de retour insuffisantes)")
     else:
+        # Bloc 1 reste descriptif : on agrège les côtés (le détail côté × balle ×
+        # direction sert au moteur, pas à ce résumé). Moyenne pondérée par n.
+        pooled = rv.assign(_w=rv["win_rate"] * rv["n"]).groupby(
+            ["serve_num", "direction"], as_index=False
+        ).agg(n=("n", "sum"), _w=("_w", "sum"))
+        pooled["win_rate"] = pooled["_w"] / pooled["n"]
         num_fr = {"1st": "1er service", "2nd": "2e service"}
         for num in ["1st", "2nd"]:
-            sub = rv[rv["serve_num"] == num].sort_values("win_rate", ascending=False)
+            sub = pooled[pooled["serve_num"] == num].sort_values("win_rate", ascending=False)
             if len(sub) == 0:
                 continue
             dirs = ", ".join(
@@ -129,7 +135,7 @@ def _format_situations(df: pd.DataFrame, server_action: str, verb: str, top_n: i
         out.append(
             f"- Quand **{r.server}** sert **{direction}** en **{r.context}** "
             f"({_pct(r.serve_freq)}, n={int(r.n_serve)}), **{r.returner}** {verb} "
-            f"**{_pct(r.return_win_rate)}** (sa moyenne sur ce type de service : "
+            f"**{_pct(r.return_win_rate)}** (sa moyenne dans ce contexte : "
             f"{_pct(r.return_baseline)} ; avantage net {_signed_pts(r.edge)} vs un "
             f"retourneur moyen, n={int(r.n_return)})."
         )

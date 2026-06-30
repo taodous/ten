@@ -44,21 +44,29 @@ def _returner_baseline(model: PlayerModel) -> float:
     return float((rv["win_rate"] * rv["n"]).sum() / rv["n"].sum())
 
 
-def _baseline_by_num(rv: pd.DataFrame) -> dict:
-    """Taux de retour moyen par TYPE de service (1er/2e), pondéré par effectif.
+# Contexte de retour = côté × balle (aligné sur `player_model.RETURN_CONTEXT`).
+RETURN_CONTEXT = ["serve_side", "serve_num"]
+
+
+def _baseline_by_context(rv: pd.DataFrame) -> dict:
+    """Taux de retour moyen par CONTEXTE de service (côté × balle), pondéré par n.
+
+    La référence est prise par contexte complet (et non par seule balle) pour que
+    l'avantage d'une direction soit comparé à la moyenne du MÊME côté : sinon un
+    retourneur globalement meilleur d'un côté biaiserait toutes ses cellules.
 
     Args:
-        rv: table de retour stratifiée (serve_num, direction, n, win_rate).
+        rv: table de retour stratifiée (serve_side, serve_num, direction, n, win_rate).
 
     Returns:
-        Dict serve_num -> taux de retour moyen sur ce type de service.
+        Dict (serve_side, serve_num) -> taux de retour moyen sur ce contexte.
     """
     out = {}
     if len(rv) == 0:
         return out
-    for num, grp in rv.groupby("serve_num"):
+    for ctx, grp in rv.groupby(RETURN_CONTEXT):
         tot = float(grp["n"].sum())
-        out[num] = float((grp["win_rate"] * grp["n"]).sum() / tot) if tot > 0 else float("nan")
+        out[tuple(ctx)] = float((grp["win_rate"] * grp["n"]).sum() / tot) if tot > 0 else float("nan")
     return out
 
 
@@ -70,15 +78,17 @@ def _confront(
 
     Balaie TOUTES les directions que `server` joue assez souvent (≥ `min_freq`) et
     mesure, pour chacune, l'avantage du `returner` en DIFFÉRENCE-DE-DIFFÉRENCES à
-    type de service constant :
+    contexte de service constant (côté × balle, noté `c`) :
 
-        edge = (R_joueur(num,dir) − R̄_joueur(num)) − (R_pop(num,dir) − R̄_pop(num))
+        edge = (R_joueur(c,dir) − R̄_joueur(c)) − (R_pop(c,dir) − R̄_pop(c))
 
-    où R(num,dir) est le taux de retour sur la direction `dir` du type de service
-    `num`, et R̄(num) la moyenne sur ce type. Le 1er terme = sur-rendement du
-    retourneur ; le 2e = sur-rendement structurel de la population (ex. « le corps
-    est mieux retourné partout »), retranché. Une opportunité = direction fréquente
-    du serveur où le retourneur sur-performe AU-DELÀ de l'effet structurel (edge > 0).
+    où R(c,dir) est le taux de retour sur la direction `dir` dans le contexte `c`,
+    et R̄(c) la moyenne du retourneur sur ce contexte. Le 1er terme = sur-rendement
+    du retourneur ; le 2e = sur-rendement structurel de la population (ex. « le
+    corps est mieux retourné partout »), retranché. Une opportunité = direction
+    fréquente du serveur où le retourneur sur-performe AU-DELÀ de l'effet structurel
+    (edge > 0). Le contexte complet `c` donne à chaque assertion sa propre
+    sous-population de retour (anti-doublons, J16).
 
     Args:
         server: joueur qui sert.
@@ -91,10 +101,12 @@ def _confront(
     Returns:
         DataFrame des situations, triées par `impact` (= freq × edge) décroissant.
     """
-    ret_by_cell = returner.return_value.set_index(["serve_num", "direction"])
-    pop_by_cell = returner.return_value_pop.set_index(["serve_num", "direction"])
-    player_base = _baseline_by_num(returner.return_value)
-    pop_base = _baseline_by_num(returner.return_value_pop)
+    # Cellule de retour = contexte de service COMPLET (côté × balle × direction)
+    # pour que chaque assertion ait sa propre sous-population (anti-doublons, J16).
+    ret_by_cell = returner.return_value.set_index(RETURN_CONTEXT + ["direction"])
+    pop_by_cell = returner.return_value_pop.set_index(RETURN_CONTEXT + ["direction"])
+    player_base = _baseline_by_context(returner.return_value)
+    pop_base = _baseline_by_context(returner.return_value_pop)
     entropy_by_ctx = {
         (r.serve_side, r.serve_num): r.entropy
         for r in server.serve_predictability.itertuples()
@@ -105,7 +117,8 @@ def _confront(
         side, num = sp["serve_side"], sp["serve_num"]
         direction = sp["direction"]
         n_serve_ctx, n_serve_dir, freq = int(sp["n_group"]), int(sp["n"]), float(sp["freq"])
-        cell = (num, direction)
+        ctx = (side, num)
+        cell = (side, num, direction)
         if n_serve_ctx < min_serve or freq < min_freq or cell not in ret_by_cell.index:
             continue
         ret_row = ret_by_cell.loc[cell]
@@ -113,11 +126,11 @@ def _confront(
         if n_return < min_return:
             continue
         ret_win = float(ret_row["win_rate"])
-        base = player_base.get(num, np.nan)            # moyenne du retourneur sur ce type de service
+        base = player_base.get(ctx, np.nan)            # moyenne du retourneur sur ce contexte (côté × balle)
         # Effet structurel de la population sur cette cellule (à retrancher).
         pop_edge = np.nan
         if cell in pop_by_cell.index:
-            pop_edge = float(pop_by_cell.loc[cell, "win_rate"]) - pop_base.get(num, np.nan)
+            pop_edge = float(pop_by_cell.loc[cell, "win_rate"]) - pop_base.get(ctx, np.nan)
         edge = (ret_win - base) - pop_edge             # avantage PROPRE au matchup
         impact = freq * edge
         rows.append(
