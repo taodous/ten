@@ -28,7 +28,7 @@ Jalon : J12 — Moteur matchup.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
@@ -46,118 +46,170 @@ def _returner_baseline(model: PlayerModel) -> float:
 
 # Contexte de retour = côté × balle (aligné sur `player_model.RETURN_CONTEXT`).
 RETURN_CONTEXT = ["serve_side", "serve_num"]
+# Contexte d'échange = bande off/déf (aligné sur `player_model.RALLY_CONTEXT`).
+RALLY_CONTEXT = ["off_def_band"]
+# Seuil plancher par défaut d'une assertion AFFICHÉE (ADR-005 §2).
+DEFAULT_FLOOR = 30
+
+# Colonnes génériques d'une assertion (un axe quelconque : service ou échange).
+_AXIS_COLS = [
+    "block", "axis", "context", "attacker", "defender", "direction", "freq",
+    "value_win_rate", "value_baseline", "pop_edge", "edge", "impact",
+    "n_action", "n_value", "below_floor",
+]
 
 
-def _baseline_by_context(rv: pd.DataFrame) -> dict:
-    """Taux de retour moyen par CONTEXTE de service (côté × balle), pondéré par n.
+def _baseline_by_context(rv: pd.DataFrame, ctx_cols: list[str]) -> dict:
+    """Taux de victoire défensif moyen par contexte, pondéré par effectif.
 
-    La référence est prise par contexte complet (et non par seule balle) pour que
-    l'avantage d'une direction soit comparé à la moyenne du MÊME côté : sinon un
-    retourneur globalement meilleur d'un côté biaiserait toutes ses cellules.
+    La référence est prise par contexte COMPLET pour que l'avantage d'une direction
+    soit comparé à la moyenne du même contexte (sinon un défenseur globalement
+    meilleur dans un contexte biaiserait toutes ses cellules).
 
     Args:
-        rv: table de retour stratifiée (serve_side, serve_num, direction, n, win_rate).
+        rv: table de défense (ctx_cols + direction, n, win_rate).
+        ctx_cols: colonnes du contexte.
 
     Returns:
-        Dict (serve_side, serve_num) -> taux de retour moyen sur ce contexte.
+        Dict (tuple de contexte) -> taux de victoire défensif moyen.
     """
     out = {}
     if len(rv) == 0:
         return out
-    for ctx, grp in rv.groupby(RETURN_CONTEXT):
+    for ctx, grp in rv.groupby(ctx_cols):
         tot = float(grp["n"].sum())
-        out[tuple(ctx)] = float((grp["win_rate"] * grp["n"]).sum() / tot) if tot > 0 else float("nan")
+        out[(ctx,) if not isinstance(ctx, tuple) else ctx] = (
+            float((grp["win_rate"] * grp["n"]).sum() / tot) if tot > 0 else float("nan")
+        )
     return out
+
+
+def _confront_axis(
+    profile: pd.DataFrame, defense: pd.DataFrame, defense_pop: pd.DataFrame,
+    ctx_cols: list[str], attacker: str, defender: str, block: str, axis: str,
+    min_action: int, min_value: int, min_freq: float, floor: int,
+) -> pd.DataFrame:
+    """Confronte la TENDANCE d'un attaquant à la FORCE défensive d'un adversaire.
+
+    Cœur générique du moteur (J23) : balaie les directions que `attacker` joue
+    assez souvent (≥ `min_freq`) dans chaque contexte, et mesure l'avantage du
+    `defender` en DIFFÉRENCE-DE-DIFFÉRENCES à contexte constant `c` :
+
+        edge = (D_joueur(c,dir) − D̄_joueur(c)) − (D_pop(c,dir) − D̄_pop(c))
+
+    où D = taux de victoire défensif. Le contexte complet `c` (côté×balle pour le
+    service, bande off/déf pour l'échange) donne à chaque assertion sa propre
+    sous-population (anti-doublons, J16). `below_floor` marque les assertions dont
+    l'effectif défensif est sous le seuil plancher (à agréger mais NE PAS afficher).
+
+    Args:
+        profile: tendance de l'attaquant (ctx_cols + direction, n, n_group, freq).
+        defense: force défensive du défenseur (ctx_cols + direction, n, win_rate).
+        defense_pop: même table sur la population (dé-biais structurel).
+        ctx_cols: colonnes de contexte.
+        attacker, defender: noms des joueurs.
+        block: "exploit" ou "risk". axis: "serve" ou "rally".
+        min_action: effectif minimal de la tendance dans le contexte.
+        min_value: effectif minimal de la cellule défensive.
+        min_freq: fréquence minimale de la direction.
+        floor: seuil plancher d'affichage.
+
+    Returns:
+        DataFrame `_AXIS_COLS`, trié par `impact` décroissant.
+    """
+    if len(profile) == 0 or len(defense) == 0:
+        return pd.DataFrame(columns=_AXIS_COLS)
+    def_by_cell = defense.set_index(ctx_cols + ["direction"])
+    pop_by_cell = defense_pop.set_index(ctx_cols + ["direction"]) if len(defense_pop) else None
+    player_base = _baseline_by_context(defense, ctx_cols)
+    pop_base = _baseline_by_context(defense_pop, ctx_cols)
+
+    rows = []
+    for _, sp in profile.iterrows():
+        ctx = tuple(sp[c] for c in ctx_cols)
+        direction = sp["direction"]
+        n_grp, n_dir, freq = int(sp["n_group"]), int(sp["n"]), float(sp["freq"])
+        cell = ctx + (direction,)
+        if n_grp < min_action or freq < min_freq or cell not in def_by_cell.index:
+            continue
+        drow = def_by_cell.loc[cell]
+        n_value = int(drow["n"])
+        if n_value < min_value:
+            continue
+        win = float(drow["win_rate"])
+        base = player_base.get(ctx, np.nan)
+        pop_edge = np.nan
+        if pop_by_cell is not None and cell in pop_by_cell.index:
+            pop_edge = float(pop_by_cell.loc[cell, "win_rate"]) - pop_base.get(ctx, np.nan)
+        edge = (win - base) - pop_edge                 # avantage PROPRE au matchup
+        rows.append(
+            {
+                "block": block, "axis": axis, "context": "/".join(map(str, ctx)),
+                "attacker": attacker, "defender": defender, "direction": direction,
+                "freq": freq, "value_win_rate": win, "value_baseline": base,
+                "pop_edge": pop_edge, "edge": edge, "impact": freq * edge,
+                "n_action": n_dir, "n_value": n_value, "below_floor": n_value < floor,
+            }
+        )
+    df = pd.DataFrame(rows, columns=_AXIS_COLS)
+    return df.sort_values("impact", ascending=False).reset_index(drop=True)
+
+
+# Colonnes héritées des assertions de SERVICE (rétrocompat des blocs existants).
+_SERVE_RENAME = {
+    "attacker": "server", "defender": "returner", "direction": "serve_direction",
+    "freq": "serve_freq", "value_win_rate": "return_win_rate",
+    "value_baseline": "return_baseline", "n_action": "n_serve", "n_value": "n_return",
+}
+_SERVE_COLS = [
+    "block", "context", "server", "returner", "serve_direction", "serve_freq",
+    "entropy", "return_win_rate", "return_baseline", "pop_edge", "edge", "impact",
+    "n_serve", "n_return", "below_floor",
+]
 
 
 def _confront(
     server: PlayerModel, returner: PlayerModel, block: str,
-    min_serve: int, min_return: int, min_freq: float,
+    min_serve: int, min_return: int, min_freq: float, floor: int = DEFAULT_FLOOR,
 ) -> pd.DataFrame:
     """Confronte les directions de service de `server` à la force de retour de `returner`.
 
-    Balaie TOUTES les directions que `server` joue assez souvent (≥ `min_freq`) et
-    mesure, pour chacune, l'avantage du `returner` en DIFFÉRENCE-DE-DIFFÉRENCES à
-    contexte de service constant (côté × balle, noté `c`) :
-
-        edge = (R_joueur(c,dir) − R̄_joueur(c)) − (R_pop(c,dir) − R̄_pop(c))
-
-    où R(c,dir) est le taux de retour sur la direction `dir` dans le contexte `c`,
-    et R̄(c) la moyenne du retourneur sur ce contexte. Le 1er terme = sur-rendement
-    du retourneur ; le 2e = sur-rendement structurel de la population (ex. « le
-    corps est mieux retourné partout »), retranché. Une opportunité = direction
-    fréquente du serveur où le retourneur sur-performe AU-DELÀ de l'effet structurel
-    (edge > 0). Le contexte complet `c` donne à chaque assertion sa propre
-    sous-population de retour (anti-doublons, J16).
-
-    Args:
-        server: joueur qui sert.
-        returner: joueur qui retourne.
-        block: étiquette du bloc ("exploit" ou "risk").
-        min_serve: effectif minimal de services dans le contexte.
-        min_return: effectif minimal de retours sur la cellule type × direction.
-        min_freq: fréquence minimale de la direction dans le contexte.
-
-    Returns:
-        DataFrame des situations, triées par `impact` (= freq × edge) décroissant.
+    Enveloppe `_confront_axis` sur l'axe SERVICE et restaure les noms de colonnes
+    historiques (rétrocompat des Blocs 2/3 existants) + l'entropie de prévisibilité.
     """
-    # Cellule de retour = contexte de service COMPLET (côté × balle × direction)
-    # pour que chaque assertion ait sa propre sous-population (anti-doublons, J16).
-    ret_by_cell = returner.return_value.set_index(RETURN_CONTEXT + ["direction"])
-    pop_by_cell = returner.return_value_pop.set_index(RETURN_CONTEXT + ["direction"])
-    player_base = _baseline_by_context(returner.return_value)
-    pop_base = _baseline_by_context(returner.return_value_pop)
+    base = _confront_axis(
+        server.serve_profile, returner.return_value, returner.return_value_pop,
+        RETURN_CONTEXT, server.player, returner.player, block, "serve",
+        min_serve, min_return, min_freq, floor,
+    )
+    if len(base) == 0:
+        return pd.DataFrame(columns=_SERVE_COLS)
     entropy_by_ctx = {
         (r.serve_side, r.serve_num): r.entropy
         for r in server.serve_predictability.itertuples()
     }
-
-    rows = []
-    for _, sp in server.serve_profile.iterrows():
-        side, num = sp["serve_side"], sp["serve_num"]
-        direction = sp["direction"]
-        n_serve_ctx, n_serve_dir, freq = int(sp["n_group"]), int(sp["n"]), float(sp["freq"])
-        ctx = (side, num)
-        cell = (side, num, direction)
-        if n_serve_ctx < min_serve or freq < min_freq or cell not in ret_by_cell.index:
-            continue
-        ret_row = ret_by_cell.loc[cell]
-        n_return = int(ret_row["n"])
-        if n_return < min_return:
-            continue
-        ret_win = float(ret_row["win_rate"])
-        base = player_base.get(ctx, np.nan)            # moyenne du retourneur sur ce contexte (côté × balle)
-        # Effet structurel de la population sur cette cellule (à retrancher).
-        pop_edge = np.nan
-        if cell in pop_by_cell.index:
-            pop_edge = float(pop_by_cell.loc[cell, "win_rate"]) - pop_base.get(ctx, np.nan)
-        edge = (ret_win - base) - pop_edge             # avantage PROPRE au matchup
-        impact = freq * edge
-        rows.append(
-            {
-                "block": block,
-                "context": f"{side}/{num}",
-                "server": server.player,
-                "returner": returner.player,
-                "serve_direction": direction,
-                "serve_freq": freq,
-                "entropy": float(entropy_by_ctx.get((side, num), np.nan)),
-                "return_win_rate": ret_win,
-                "return_baseline": base,
-                "pop_edge": pop_edge,
-                "edge": edge,
-                "impact": impact,
-                "n_serve": n_serve_dir,
-                "n_return": n_return,
-            }
-        )
-    cols = [
-        "block", "context", "server", "returner", "serve_direction", "serve_freq",
-        "entropy", "return_win_rate", "return_baseline", "pop_edge", "edge", "impact",
-        "n_serve", "n_return",
+    out = base.rename(columns=_SERVE_RENAME)
+    out["entropy"] = [
+        float(entropy_by_ctx.get(tuple(c.split("/")), np.nan)) for c in out["context"]
     ]
-    df = pd.DataFrame(rows, columns=cols)
-    return df.sort_values("impact", ascending=False).reset_index(drop=True)
+    return out[_SERVE_COLS]
+
+
+def _confront_rally(
+    attacker: PlayerModel, defender: PlayerModel, block: str,
+    min_attack: int, min_defense: int, min_freq: float, floor: int = DEFAULT_FLOOR,
+) -> pd.DataFrame:
+    """Confronte la tendance d'ÉCHANGE de `attacker` à la défense d'échange de `defender`.
+
+    Miroir de `_confront` sur l'axe ÉCHANGE (contexte = bande off/déf). Produit des
+    assertions génériques (`_AXIS_COLS`) : où l'attaquant joue souvent une direction
+    de fond que le défenseur neutralise particulièrement bien (edge > 0).
+    """
+    return _confront_axis(
+        attacker.rally_profile, defender.rally_defense, defender.rally_defense_pop,
+        RALLY_CONTEXT, attacker.player, defender.player, block, "rally",
+        min_attack, min_defense, min_freq, floor,
+    )
 
 
 def _pressure_fragility(model: PlayerModel) -> dict:
@@ -187,6 +239,18 @@ def _pressure_fragility(model: PlayerModel) -> dict:
     return out
 
 
+def displayable(assertions: pd.DataFrame) -> pd.DataFrame:
+    """Sous-ensemble AFFICHABLE d'assertions : edge positif ET au-dessus du plancher.
+
+    Une assertion sous plancher (`below_floor`) est conservée pour l'agrégation
+    mais jamais affichée dans le rapport (ADR-005 §2).
+    """
+    if len(assertions) == 0:
+        return assertions
+    keep = (assertions["edge"] > 0) & (~assertions["below_floor"])
+    return assertions[keep].reset_index(drop=True)
+
+
 @dataclass
 class Matchup:
     """Analyse de matchup X vs Y (matériau des Blocs 2 et 3).
@@ -194,10 +258,15 @@ class Matchup:
     Attributes:
         player_x: joueur préparé.
         player_y: adversaire.
-        exploit: zones d'exploitation (Bloc 2) — Y prévisible, X retourne bien.
-        risks: risques (Bloc 3) — X prévisible, Y retourne bien.
+        exploit: zones d'exploitation de SERVICE (Bloc 2) — Y sert, X retourne bien.
+        risks: risques de SERVICE (Bloc 3) — X sert, Y retourne bien.
+        exploit_rally: zones d'exploitation d'ÉCHANGE (Bloc 2, J23) — Y joue une
+            direction de fond que X neutralise bien.
+        risks_rally: risques d'ÉCHANGE (Bloc 3, J23) — X joue une direction de fond
+            que Y neutralise bien.
         x_pressure: fragilité de X sous pression (décision/exécution).
         y_return_baseline: taux de retour global de Y (capacité à créer la pression).
+        floor: seuil plancher d'affichage appliqué aux assertions.
     """
 
     player_x: str
@@ -206,6 +275,9 @@ class Matchup:
     risks: pd.DataFrame
     x_pressure: dict
     y_return_baseline: float
+    exploit_rally: pd.DataFrame = field(default_factory=pd.DataFrame)
+    risks_rally: pd.DataFrame = field(default_factory=pd.DataFrame)
+    floor: int = DEFAULT_FLOOR
 
 
 def build_matchup(
@@ -214,29 +286,38 @@ def build_matchup(
     min_serve: int = 20,
     min_return: int = 20,
     min_freq: float = 0.15,
+    floor: int = DEFAULT_FLOOR,
+    min_rally: int = 20,
 ) -> Matchup:
-    """Construit l'analyse de matchup complète X vs Y.
+    """Construit l'analyse de matchup complète X vs Y (service ET échange, J23).
 
     Args:
         model_x: modèle du joueur préparé (X).
         model_y: modèle de l'adversaire (Y).
         min_serve: effectif minimal de services par contexte.
         min_return: effectif minimal de retours par direction.
-        min_freq: fréquence minimale d'une direction de service.
+        min_freq: fréquence minimale d'une direction.
+        floor: seuil plancher d'AFFICHAGE des assertions (ADR-005 §2).
+        min_rally: effectif minimal de coups de fond (tendance et défense).
 
     Returns:
-        `Matchup` : zones d'exploitation (Bloc 2), risques (Bloc 3), fragilité de
-        X sous pression et capacité de retour de Y.
+        `Matchup` : zones d'exploitation et risques de SERVICE et d'ÉCHANGE,
+        fragilité de X sous pression et capacité de retour de Y.
     """
-    exploit = _confront(model_y, model_x, "exploit", min_serve, min_return, min_freq)
-    risks = _confront(model_x, model_y, "risk", min_serve, min_return, min_freq)
+    exploit = _confront(model_y, model_x, "exploit", min_serve, min_return, min_freq, floor)
+    risks = _confront(model_x, model_y, "risk", min_serve, min_return, min_freq, floor)
+    exploit_rally = _confront_rally(model_y, model_x, "exploit", min_rally, min_rally, min_freq, floor)
+    risks_rally = _confront_rally(model_x, model_y, "risk", min_rally, min_rally, min_freq, floor)
     return Matchup(
         player_x=model_x.player,
         player_y=model_y.player,
         exploit=exploit,
         risks=risks,
+        exploit_rally=exploit_rally,
+        risks_rally=risks_rally,
         x_pressure=_pressure_fragility(model_x),
         y_return_baseline=_returner_baseline(model_y),
+        floor=floor,
     )
 
 

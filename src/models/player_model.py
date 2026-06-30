@@ -20,7 +20,7 @@ Jalon : J11 — Modèle joueur agrégé.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
@@ -95,6 +95,11 @@ class PlayerModel:
             Sert de référence pour isoler l'avantage PROPRE au joueur (le corps
             étant mieux retourné par tout le monde, on retranche cet effet moyen).
         pressure_profile: Shot_IQ / VACC moyens, normal vs pression (J9/J10).
+        rally_profile: tendance d'échange (J23) — fréquence de direction des coups
+            de fond par bande off/déf (origine), miroir de `serve_profile`.
+        rally_defense: force du joueur en défense d'échange (J23) — P(il gagne |
+            il subit un coup de fond de (bande, direction)), miroir de `return_value`.
+        rally_defense_pop: même table sur TOUS les défenseurs (population, J23).
     """
 
     player: str
@@ -107,6 +112,10 @@ class PlayerModel:
     return_value: pd.DataFrame
     return_value_pop: pd.DataFrame
     pressure_profile: pd.DataFrame
+    # Axe d'échange (J23) — défauts vides pour la rétrocompat des constructions directes.
+    rally_profile: pd.DataFrame = field(default_factory=pd.DataFrame)
+    rally_defense: pd.DataFrame = field(default_factory=pd.DataFrame)
+    rally_defense_pop: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 
 def _serve_predictability(policy: pp.BCPolicy) -> pd.DataFrame:
@@ -217,6 +226,79 @@ def _return_value_population(shots: pd.DataFrame) -> pd.DataFrame:
     return _return_value_table(faced)
 
 
+# --- Axe d'échange (J23) : tendance et défense, miroirs du couple service/retour --
+RALLY_CONTEXT = ["off_def_band"]
+_RALLY_GROUNDSTROKES = ("forehand", "backhand")
+
+
+def _rally_shots(shots: pd.DataFrame) -> pd.DataFrame:
+    """Coups de fond d'échange exploitables (index ≥ 2, CD/revers, direction connue)."""
+    return shots[
+        (shots["shot_index"] >= 2)
+        & shots["shot_type"].isin(_RALLY_GROUNDSTROKES)
+        & shots["direction"].isin(pp.RALLY_DIR_VOCAB)
+    ]
+
+
+def _rally_profile(shots: pd.DataFrame, player: str, min_samples: int = 1) -> pd.DataFrame:
+    """Tendance d'échange du joueur : direction des coups de fond par bande off/déf.
+
+    Miroir de `serve_direction_profile` (contexte = `off_def_band` au lieu de
+    côté × balle). Mesure « depuis quelle position le joueur joue quelle direction ».
+
+    Returns:
+        DataFrame : off_def_band, direction, n, n_group, freq.
+    """
+    own = _rally_shots(shots)
+    own = own[own["hitter"] == player]
+    return pp._frequency_table(own, RALLY_CONTEXT, "direction", min_samples)
+
+
+def _defender(shots: pd.DataFrame) -> np.ndarray:
+    """Nom du joueur qui SUBIT chaque coup (l'autre que le frappeur)."""
+    return np.where(
+        shots["hitter"].to_numpy() == shots["server_name"].to_numpy(),
+        shots["returner_name"].to_numpy(),
+        shots["server_name"].to_numpy(),
+    )
+
+
+def _rally_defense_table(faced: pd.DataFrame) -> pd.DataFrame:
+    """Agrège P(le défenseur gagne | bande × direction subie) sur des coups subis."""
+    cols = RALLY_CONTEXT + ["direction", "n", "win_rate"]
+    if len(faced) == 0:
+        return pd.DataFrame(columns=cols)
+    faced = faced.assign(defender_won=1.0 - faced["striker_won"])
+    g = (
+        faced.groupby(RALLY_CONTEXT + ["direction"])["defender_won"]
+        .agg(n="size", win_rate="mean")
+        .reset_index()
+    )
+    return g.sort_values(RALLY_CONTEXT + ["win_rate"], ascending=[True, False]).reset_index(drop=True)
+
+
+def _rally_defense(shots: pd.DataFrame, player: str) -> pd.DataFrame:
+    """Force du joueur en défense d'échange : P(il gagne | subit (bande, direction)).
+
+    Miroir de `_return_value` pour l'échange : le « défenseur » est l'adversaire du
+    frappeur ; on agrège son taux de victoire selon la bande et la direction subies.
+    """
+    rally = _rally_shots(shots)
+    rally = rally[rally["striker_won"].notna()].copy()
+    if len(rally) == 0:
+        return _rally_defense_table(rally)
+    rally["defender"] = _defender(rally)
+    faced = rally[(rally["defender"] == player) & (rally["hitter"] != player)]
+    return _rally_defense_table(faced)
+
+
+def _rally_defense_population(shots: pd.DataFrame) -> pd.DataFrame:
+    """Défense d'échange de la POPULATION (tous défenseurs), pour le dé-biais structurel."""
+    rally = _rally_shots(shots)
+    rally = rally[rally["striker_won"].notna()].copy()
+    return _rally_defense_table(rally)
+
+
 def _pressure_profile(
     player: str,
     references: MatchupReferences,
@@ -317,4 +399,7 @@ def build_player_model(
         return_value=_return_value(shots, player),
         return_value_pop=_return_value_population(shots),
         pressure_profile=_pressure_profile(player, references, points),
+        rally_profile=_rally_profile(shots, player, min_samples=1),
+        rally_defense=_rally_defense(shots, player),
+        rally_defense_pop=_rally_defense_population(shots),
     )

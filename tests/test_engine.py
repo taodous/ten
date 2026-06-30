@@ -212,3 +212,57 @@ def test_results_sorted_by_impact():
     x, y = _x_and_y()
     ex = engine.find_exploitation_zones(x, y)
     assert list(ex["impact"]) == sorted(ex["impact"], reverse=True)
+
+
+# --- J23 : moteur generalise (echange) + seuil plancher ---------------------
+
+def _add_rally(model, profile_rows, defense_rows, pop_rows):
+    """Greffe les tables d'echange (J23) sur un PlayerModel de test."""
+    model.rally_profile = pd.DataFrame(
+        profile_rows, columns=["off_def_band", "direction", "n", "n_group", "freq"]
+    )
+    cols = ["off_def_band", "direction", "n", "win_rate"]
+    model.rally_defense = pd.DataFrame(defense_rows, columns=cols)
+    model.rally_defense_pop = pd.DataFrame(pop_rows, columns=cols)
+    return model
+
+
+def test_rally_confrontation_sourced_dedup_and_floor():
+    x, y = _x_and_y()
+    # Y attaque depuis la bande "neutre" : 3 directions ~ equifrequentes.
+    yprof = [
+        {"off_def_band": "neutre", "direction": "fh_side", "n": 34, "n_group": 100, "freq": 0.34},
+        {"off_def_band": "neutre", "direction": "middle", "n": 33, "n_group": 100, "freq": 0.33},
+        {"off_def_band": "neutre", "direction": "bh_side", "n": 33, "n_group": 100, "freq": 0.33},
+    ]
+    _add_rally(y, yprof, [], [])
+    # Defense de X : fort vs fh (mais peu de donnees), vs middle (bcp), faible vs bh.
+    xdef = [
+        {"off_def_band": "neutre", "direction": "fh_side", "n": 15, "win_rate": 0.60},   # < plancher
+        {"off_def_band": "neutre", "direction": "middle", "n": 120, "win_rate": 0.55},   # affichable
+        {"off_def_band": "neutre", "direction": "bh_side", "n": 120, "win_rate": 0.45},
+    ]
+    xpop = [
+        {"off_def_band": "neutre", "direction": d, "n": 1000, "win_rate": 0.50}
+        for d in ("fh_side", "middle", "bh_side")
+    ]
+    _add_rally(x, [], xdef, xpop)
+
+    mu = engine.build_matchup(x, y, min_rally=10, min_freq=0.15, floor=30)
+    er = mu.exploit_rally
+    assert len(er) == 3
+    # Assertions chiffrees + sourcees en n.
+    for col in ("context", "direction", "edge", "impact", "n_action", "n_value", "below_floor"):
+        assert col in er.columns
+    assert (er["n_value"] > 0).all() and (er["n_action"] > 0).all()
+    # Zero doublon (contexte, direction).
+    keys = list(zip(er["context"], er["direction"]))
+    assert len(keys) == len(set(keys))
+    # fh : edge > 0 MAIS sous plancher -> marquee, non affichee.
+    fh = er[er["direction"] == "fh_side"].iloc[0]
+    assert fh["edge"] > 0 and bool(fh["below_floor"]) is True
+    # L'affichable ne contient que des assertions au-dessus du plancher, edge > 0.
+    disp = engine.displayable(er)
+    assert set(disp["direction"]) == {"middle"}
+    assert (disp["n_value"] >= 30).all() and (~disp["below_floor"]).all()
+    assert (disp["edge"] > 0).all()
