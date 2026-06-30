@@ -143,6 +143,9 @@ def save_outputs(matchup, model_x, model_y, txt: str, with_figures: bool) -> str
             "return_strength.png": charts.return_strength_chart(model_y),
             "pressure.png": charts.pressure_chart(model_x),
             "impact.png": charts.matchup_impact_chart(matchup, top_n=4),
+            # J24 — visuels enrichis : palette/phase de l'adversaire + impact d'échange.
+            "palette.png": charts.palette_chart(model_y),
+            "rally_impact.png": charts.rally_impact_chart(matchup, top_n=4),
         }
         for fname, fig in figs.items():
             fig.savefig(os.path.join(folder, fname), dpi=90)

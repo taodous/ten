@@ -15,11 +15,25 @@ from __future__ import annotations
 
 import pandas as pd
 
-from src.matchup.engine import Matchup, build_matchup
+from src.matchup.engine import Matchup, build_matchup, displayable
 from src.models.player_model import PlayerModel
 
 # Libellés français des directions de service.
 DIRECTION_FR = {"wide": "extérieur", "body": "corps", "t": "au T", "unknown": "inconnu"}
+# Libellés français de l'axe off/déf, des phases, compétences et directions d'échange (J24).
+BAND_FR = {
+    "repousse": "repoussé", "neutre": "neutre", "dans_le_court": "dans le court", "filet": "au filet",
+}
+PHASE_FR = {
+    "filet": "filet", "transition": "transition (approche)", "construction": "construction",
+    "defense": "défense", "neutre": "neutre", "service": "service", "retour": "retour",
+}
+SKILL_FR = {
+    "cd_fond": "coup droit", "revers_fond": "revers", "slice": "slice", "volee": "volée",
+    "smash": "smash", "amorti": "amorti", "lob": "lob", "approche": "coup d'approche",
+    "passing": "passing", "service": "service", "retour": "retour", "autre": "autre",
+}
+RALLY_DIR_FR = {"fh_side": "côté coup droit", "middle": "au centre", "bh_side": "côté revers"}
 
 
 def _pct(x: float) -> str:
@@ -106,6 +120,28 @@ def render_opponent_profile(model_y: PlayerModel) -> str:
             )
             lines.append(f"- **{num_fr.get(num, num)}** : {dirs} de points gagnés en retour.")
 
+    lines += ["", "## Style — axe offensif/défensif et palette"]
+    od = model_y.off_def
+    if len(od) > 0:
+        parts = ", ".join(
+            f"{BAND_FR.get(r.off_def_band, r.off_def_band)} {_pct(r.freq)}"
+            for r in od.sort_values("freq", ascending=False).itertuples()
+        )
+        lines.append(f"- Position de contact en échange : {parts}.")
+    pal = model_y.palette
+    if len(pal) > 0:
+        for phase in ["filet", "transition", "construction", "defense"]:
+            sub = pal[pal["game_phase"] == phase].sort_values("freq", ascending=False)
+            if len(sub) > 0:
+                top = sub.iloc[0]
+                lines.append(
+                    f"- En phase {PHASE_FR.get(phase, phase)} : "
+                    f"{SKILL_FR.get(top['skill_type'], top['skill_type'])} dominant "
+                    f"({_pct(top['freq'])}, n={int(top['n_group'])})."
+                )
+    if len(od) == 0 and len(pal) == 0:
+        lines.append("- (données de style insuffisantes)")
+
     lines += ["", "## Pression — décision vs exécution"]
     pp_df = model_y.pressure_profile.set_index("high_pressure")
     if True in pp_df.index and False in pp_df.index:
@@ -124,9 +160,9 @@ def render_opponent_profile(model_y: PlayerModel) -> str:
     return "\n".join(lines)
 
 
-def _format_situations(df: pd.DataFrame, server_action: str, verb: str, top_n: int) -> list[str]:
-    """Formate les situations à edge positif (exploit/risques) en puces sourcées."""
-    rows = df[df["edge"] > 0].head(top_n)
+def _format_situations(df: pd.DataFrame, verb: str, top_n: int) -> list[str]:
+    """Formate les situations de SERVICE affichables (edge>0 ET au-dessus du plancher)."""
+    rows = displayable(df).head(top_n)              # exclut edge<=0 ET below_floor (J24)
     if len(rows) == 0:
         return ["- Aucune situation nette au-dessus du seuil d'échantillon."]
     out = []
@@ -142,34 +178,54 @@ def _format_situations(df: pd.DataFrame, server_action: str, verb: str, top_n: i
     return out
 
 
+def _format_rally(df: pd.DataFrame, verb: str, top_n: int) -> list[str]:
+    """Formate les situations d'ÉCHANGE affichables (J24), sourcées (métrique + n + contexte)."""
+    rows = displayable(df).head(top_n)
+    if len(rows) == 0:
+        return ["- Aucun pattern d'échange net au-dessus du seuil d'échantillon."]
+    out = []
+    for r in rows.itertuples():
+        band = BAND_FR.get(r.context, r.context)
+        direction = RALLY_DIR_FR.get(r.direction, r.direction)
+        out.append(
+            f"- En échange, quand **{r.attacker}** joue **{direction}** depuis une position "
+            f"**{band}** (n={int(r.n_action)}), **{r.defender}** {verb} "
+            f"**{_pct(r.value_win_rate)}** (vs {_pct(r.value_baseline)} en moyenne, "
+            f"avantage net {_signed_pts(r.edge)}, contexte: échange depuis {band}, "
+            f"n={int(r.n_value)})."
+        )
+    return out
+
+
 def render_exploitation(matchup: Matchup, top_n: int = 3) -> str:
-    """Met en forme le Bloc 2 : zones d'exploitation (cibler en retour)."""
+    """Met en forme le Bloc 2 : zones d'exploitation (service ET échange, J24)."""
     lines = [
-        f"# Bloc 2 — Zones d'exploitation ({matchup.player_x} en retour)",
-        "_Services fréquents de l'adversaire que le joueur préparé punit le mieux._",
+        f"# Bloc 2 — Zones d'exploitation ({matchup.player_x} contre {matchup.player_y})",
+        "_Situations fréquentes de l'adversaire que le joueur préparé exploite le mieux._",
         "",
+        "## Au service de l'adversaire",
     ]
-    lines += _format_situations(
-        matchup.exploit, server_action="serve",
-        verb="le retourne efficacement", top_n=top_n,
-    )
+    lines += _format_situations(matchup.exploit, verb="le retourne efficacement", top_n=top_n)
+    lines += ["", "## En échange"]
+    lines += _format_rally(matchup.exploit_rally, verb="neutralise", top_n=top_n)
     return "\n".join(lines)
 
 
 def render_risks(matchup: Matchup, top_n: int = 3) -> str:
-    """Met en forme le Bloc 3 : risques à gérer (service de X, pression)."""
+    """Met en forme le Bloc 3 : risques à gérer (service, échange, pression — J24)."""
     x = matchup.player_x
     lines = [
-        f"# Bloc 3 — Risques à gérer ({x} au service et sous pression)",
-        "_Services fréquents du joueur préparé que l'adversaire punit, et fragilité sous pression._",
+        f"# Bloc 3 — Risques à gérer ({x})",
+        "_Situations fréquentes du joueur préparé que l'adversaire exploite, et fragilité sous pression._",
         "",
+        "## Au service",
     ]
-    lines += _format_situations(
-        matchup.risks, server_action="serve", verb="le punit", top_n=top_n,
-    )
+    lines += _format_situations(matchup.risks, verb="le punit", top_n=top_n)
+    lines += ["", "## En échange"]
+    lines += _format_rally(matchup.risks_rally, verb="neutralise", top_n=top_n)
+    lines += ["", "## Sous pression"]
 
     frag = matchup.x_pressure
-    lines.append("")
     sq_drop = frag.get("sq_drop")
     if sq_drop is not None and not pd.isna(sq_drop):
         if sq_drop > 0:

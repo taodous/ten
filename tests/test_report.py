@@ -4,10 +4,11 @@ Vérifie le formatage sourcé, la structure des trois blocs, et la gestion des c
 sans opportunité. Réutilise les `PlayerModel` synthétiques de `test_engine`.
 """
 
+import pandas as pd
 import pytest
 
 from src.matchup import report
-from tests.test_engine import _model, _x_and_y
+from tests.test_engine import _add_rally, _model, _x_and_y
 
 
 # --- helpers de formatage --------------------------------------------------
@@ -55,3 +56,36 @@ def test_no_opportunity_message():
                     return_rates={"body": (0.40, 100), "wide": (0.40, 100)})
     txt = report.generate_report(flat, server, min_serve=20, min_return=20, min_freq=0.15)
     assert "Aucune situation nette" in txt
+
+
+# --- J24 : rapport enrichi (echange + style) -------------------------------
+
+def test_report_includes_rally_and_style_sections():
+    x, y = _x_and_y()
+    # Y attaque fh depuis "neutre" ; X neutralise bien (assertion d'echange affichable).
+    _add_rally(y, [
+        {"off_def_band": "neutre", "direction": "fh_side", "n": 60, "n_group": 100, "freq": 0.6},
+        {"off_def_band": "neutre", "direction": "bh_side", "n": 40, "n_group": 100, "freq": 0.4},
+    ], [], [])
+    _add_rally(x, [], [
+        {"off_def_band": "neutre", "direction": "fh_side", "n": 120, "win_rate": 0.58},
+        {"off_def_band": "neutre", "direction": "bh_side", "n": 120, "win_rate": 0.45},
+    ], [
+        {"off_def_band": "neutre", "direction": "fh_side", "n": 1000, "win_rate": 0.50},
+        {"off_def_band": "neutre", "direction": "bh_side", "n": 1000, "win_rate": 0.50},
+    ])
+    # Style de Y (off/def + palette) pour le Bloc 1.
+    y.off_def = pd.DataFrame([
+        {"off_def_band": "neutre", "n": 80, "freq": 0.8},
+        {"off_def_band": "filet", "n": 20, "freq": 0.2},
+    ])
+    y.palette = pd.DataFrame([
+        {"game_phase": "filet", "skill_type": "volee", "n": 18, "n_group": 20, "freq": 0.9},
+    ])
+    txt = report.generate_report(x, y, min_serve=20, min_return=20, min_freq=0.15,
+                                 floor=30, min_rally=10)
+    # Bloc 1 enrichi : section style.
+    assert "Style" in txt and "Position de contact" in txt
+    # Bloc 2 : section echange avec une assertion sourcee.
+    assert "## En échange" in txt
+    assert "depuis une position" in txt and "n=" in txt

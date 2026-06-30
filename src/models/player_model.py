@@ -116,6 +116,9 @@ class PlayerModel:
     rally_profile: pd.DataFrame = field(default_factory=pd.DataFrame)
     rally_defense: pd.DataFrame = field(default_factory=pd.DataFrame)
     rally_defense_pop: pd.DataFrame = field(default_factory=pd.DataFrame)
+    # Style (J24) — palette par phase et distribution de l'axe offensif/défensif.
+    palette: pd.DataFrame = field(default_factory=pd.DataFrame)
+    off_def: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 
 def _serve_predictability(policy: pp.BCPolicy) -> pd.DataFrame:
@@ -299,6 +302,18 @@ def _rally_defense_population(shots: pd.DataFrame) -> pd.DataFrame:
     return _rally_defense_table(rally)
 
 
+def _off_def_profile(shots: pd.DataFrame, player: str) -> pd.DataFrame:
+    """Distribution de l'axe offensif/défensif des coups d'échange du joueur (J24)."""
+    own = shots[(shots["shot_index"] >= 2) & (shots["hitter"] == player)]
+    own = own[own["off_def_band"].notna()]
+    cols = ["off_def_band", "n", "freq"]
+    if len(own) == 0:
+        return pd.DataFrame(columns=cols)
+    g = own.groupby("off_def_band").size().reset_index(name="n")
+    g["freq"] = g["n"] / g["n"].sum()
+    return g.sort_values("n", ascending=False).reset_index(drop=True)
+
+
 def _pressure_profile(
     player: str,
     references: MatchupReferences,
@@ -402,4 +417,6 @@ def build_player_model(
         rally_profile=_rally_profile(shots, player, min_samples=1),
         rally_defense=_rally_defense(shots, player),
         rally_defense_pop=_rally_defense_population(shots),
+        palette=pp.palette_profile(shots, player, min_samples=1),
+        off_def=_off_def_profile(shots, player),
     )

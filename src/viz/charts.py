@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 
-from src.matchup.engine import Matchup
+from src.matchup.engine import Matchup, displayable
 from src.models.player_model import PlayerModel
 
 _DIRECTION_LABELS = {"wide": "extérieur", "body": "corps", "t": "au T"}
+_PHASE_ORDER = ["service", "retour", "defense", "neutre", "construction", "transition", "filet"]
 
 
 def return_strength_chart(model: PlayerModel, ax: "plt.Axes | None" = None) -> "plt.Figure":
@@ -129,6 +131,80 @@ def matchup_impact_chart(matchup: Matchup, top_n: int = 5, ax: "plt.Axes | None"
     ax.axvline(0, c="k", lw=0.8)
     ax.set_xlabel("impact (vert = exploitation par X, rouge = risque pour X)")
     ax.set_title(f"Matchup {matchup.player_x} vs {matchup.player_y}")
+    fig.tight_layout()
+    return fig
+
+
+def palette_chart(model: PlayerModel, ax: "plt.Axes | None" = None) -> "plt.Figure":
+    """Barres empilées de la palette : part de chaque compétence par phase de jeu (J24).
+
+    Args:
+        model: modèle joueur (avec `palette`, J24).
+        ax: axes optionnels.
+
+    Returns:
+        Figure matplotlib (une barre empilée par phase).
+    """
+    pal = model.palette
+    if ax is None:
+        fig, ax = plt.subplots(figsize=(7.5, 4))
+    else:
+        fig = ax.figure
+    if len(pal) > 0:
+        pivot = pal.pivot_table(
+            index="game_phase", columns="skill_type", values="freq", fill_value=0.0
+        )
+        phases = [p for p in _PHASE_ORDER if p in pivot.index]
+        pivot = pivot.reindex(phases)
+        bottom = np.zeros(len(pivot))
+        x = np.arange(len(pivot))
+        for skill in pivot.columns:
+            vals = pivot[skill].to_numpy()
+            ax.bar(x, vals, bottom=bottom, label=skill)
+            bottom = bottom + vals
+        ax.set_xticks(x)
+        ax.set_xticklabels(list(pivot.index), rotation=30, ha="right")
+        ax.legend(fontsize=7, ncol=2, loc="upper right")
+    ax.set_ylabel("part de la phase")
+    ax.set_title(f"Palette par phase — {model.player}")
+    fig.tight_layout()
+    return fig
+
+
+def rally_impact_chart(matchup: Matchup, top_n: int = 5, ax: "plt.Axes | None" = None) -> "plt.Figure":
+    """Barres horizontales des principaux patterns d'ÉCHANGE exploités / risqués (J24).
+
+    Args:
+        matchup: analyse de matchup (avec `exploit_rally`/`risks_rally`, J23).
+        top_n: nombre de patterns par bloc (affichables : edge>0 et au-dessus du plancher).
+        ax: axes optionnels.
+
+    Returns:
+        Figure matplotlib.
+    """
+    def _top(df, sign):
+        d = displayable(df).head(top_n)
+        return [
+            (f"{r.context}/{r.direction} ({r.attacker})", sign * r.impact)
+            for r in d.itertuples()
+        ]
+
+    items = _top(matchup.exploit_rally, +1) + _top(matchup.risks_rally, -1)
+    if ax is None:
+        fig, ax = plt.subplots(figsize=(7.5, 0.5 * max(len(items), 1) + 1.5))
+    else:
+        fig = ax.figure
+    if items:
+        labels = [lbl for lbl, _ in items]
+        values = [v for _, v in items]
+        colors = ["seagreen" if v >= 0 else "indianred" for v in values]
+        ax.barh(range(len(items)), values, color=colors)
+        ax.set_yticks(range(len(items)))
+        ax.set_yticklabels(labels)
+        ax.invert_yaxis()
+    ax.axvline(0, c="k", lw=0.8)
+    ax.set_xlabel("impact échange (vert = X exploite, rouge = risque pour X)")
+    ax.set_title(f"Patterns d'échange {matchup.player_x} vs {matchup.player_y}")
     fig.tight_layout()
     return fig
 
