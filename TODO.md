@@ -7,7 +7,8 @@
 > **Statut Phase 0 : ✅ COMPLÈTE (J0→J5).** Voir `report.txt` et `CLAUDE.md`.
 > **Statut Phase 1 : ✅ COMPLÈTE (J6→J10).**
 > **Statut Phase 2 : ✅ COMPLÈTE (J11→J15).**
-> **Prochaine phase : Phase 3 — Produit commercial (backlog).**
+> **Statut Phase 3 (enrichissement tactique) : ✅ COMPLÈTE (J16→J24).**
+> **Prochaine phase : Phase 4 — Produit commercial (backlog, tracking + licence).**
 
 ---
 
@@ -134,7 +135,53 @@ Confronte X et Y pour produire le matériau des Blocs 2 et 3.
 
 ---
 
-## Backlog (au-delà des Phases 1-2)
+## Phase 3 — Enrichissement tactique (J16→J24) ✅
+
+Objectif atteint : passer d'un scouting centré service à une **analyse tactique
+globale** (séquences d'échange conditionnées au contexte, ADR-003/004/005).
+
+### J16 — Fix cellules dupliquées (`engine.py`, `player_model.py`) ✅
+- [x] Diagnostic cause racine : clé de retour grossière vs assertions par contexte complet.
+- [x] Force de retour stratifiée par contexte de service complet (côté×balle×direction).
+- [x] Edge en différence-de-différences vs population (dé-biais structurel du corps).
+- [x] Test échouant sur l'ancien comportement, passant après. ✅ *(121 tests)*
+
+### J17 — Axe offensif/défensif (`encoder.py`, `player_policy.py`) ✅
+- [x] `off_def_band` ordinale {repoussé<neutre<dans_le_court<filet} depuis indices MCP.
+- [x] Exposée dans `build_shot_table`. ✅ *(neutre 81%, filet 5% ; Federer 11% vs Nadal 4%, 124 tests)*
+
+### J18 — Taxonomie de palette (`player_policy.py`) ✅
+- [x] `shot_palette` → (phase de jeu, compétence) ; `palette_profile` par joueur.
+- [x] Validé : attaquant filet > fond en volée/approche. ✅ *(Federer 4.7%/3.9% vs Nadal 1.5%/2.2%, 126 tests)*
+
+### J19 — Contexte d'échange enrichi pour `V(a|s)` (`action_value.py`) ✅
+- [x] `rally_value_events` enrichi (origine, phase, off/déf, importance) en `context_cols`.
+- [x] Anti-fuite (CV par match) préservée. ✅ *(V_oos calibrée, corr 0.062, 128 tests)*
+
+### J20 — Séquences tactiques (`sequences.py`, nouveau) ✅
+- [x] Paires de coups + Δv télescopique + `seq_value` agrégée + décomposition Shot_IQ/VACC.
+- [x] Point de vue = joueur de référence (ADR-005). ✅ *(télescopage, signe vainqueur > 0, 134 tests)*
+
+### J21 — Repli hiérarchique (`sequences.py`) ✅
+- [x] `hierarchical_sequence_value` : complet → contexte → global, `context_level` exposé.
+- [x] Lissage réutilisant `ActionValueModel` (alpha/beta). ✅ *(135 tests)*
+
+### J22 — Détection hybride de patterns (`sequences.py`) ✅
+- [x] Catalogue nommé (serve+1, approche→volée…) + n-grammes émergents sous plancher.
+- [x] Validé : Federer serve+1=1164, approche→volée=345. ✅ *(137 tests)*
+
+### J23 — Moteur matchup généralisé + seuil plancher (`engine.py`) ✅
+- [x] `_confront_axis` générique (service ET échange), symétrique X/Y.
+- [x] Seuil plancher (`below_floor`), `displayable()` ; rétrocompat service.
+- [x] Validé Federer vs Nadal : échange sourcé, zéro doublon, zéro sous-plancher affiché. ✅ *(138 tests)*
+
+### J24 — Rapport + visualisations enrichis (`report.py`, `viz/`) ✅
+- [x] Bloc 1 Style (off/déf + palette) ; Blocs 2/3 « En échange » sourcés.
+- [x] `palette_chart` + `rally_impact_chart` ; démo bout-en-bout réelle. ✅ *(141 tests)*
+
+---
+
+## Backlog (au-delà des Phases 1-3)
 
 - [ ] **Pipeline Computer Vision (ADR-002, différé Phase 2/3)** : TrackNetV3 +
       homographie du court → (x, y) métriques, pour **valider** le VACC-résidu sur un
@@ -188,3 +235,21 @@ _(Les jalons cochés sont datés ici au fil de l'eau.)_
 - 2026-06-26 — **J15 complété — Phase 2 COMPLÈTE** : démo MVP bout-en-bout
   (`notebooks/04_matchup_report.ipynb`). Pipeline données → PlayerModel X/Y → moteur →
   rapport 3 blocs + 4 figures. Validé Djokovic vs Federer. Notebook exécutable (119 tests verts).
+- 2026-06-30 — **J16 complété** : fix cellules dupliquées (clé de retour = contexte de
+  service complet) + edge diff-in-diff vs population. Test régression. 121 tests verts.
+- 2026-06-30 — **J17 complété** : axe offensif/défensif `off_def_band` ordinale (`encoder.py`).
+  Validé réel (filet rare, Federer > Nadal). 124 tests verts.
+- 2026-06-30 — **J18 complété** : taxonomie de palette (phase × compétence, `player_policy.py`).
+  Validé attaquant filet vs fond. 126 tests verts.
+- 2026-06-30 — **J19 complété** : contexte d'échange enrichi pour `V(a|s)` (`action_value.py`),
+  sans nouvel estimateur. V_oos calibrée, corr 0.062. 128 tests verts.
+- 2026-06-30 — **J20 complété** : séquences tactiques (`sequences.py` nouveau) — paires,
+  Δv télescopique, point de vue de référence, décomposition Shot_IQ/VACC. 134 tests verts.
+- 2026-06-30 — **J21 complété** : repli hiérarchique de contexte (réutilise `ActionValueModel`).
+  135 tests verts.
+- 2026-06-30 — **J22 complété** : détection hybride de patterns (catalogue + n-grammes,
+  seuil plancher). Validé Federer. 137 tests verts.
+- 2026-06-30 — **J23 complété** : moteur matchup généralisé (échange, symétrique) + seuil
+  plancher. Validé Federer vs Nadal (sourcé, zéro doublon). 138 tests verts.
+- 2026-06-30 — **J24 complété — Phase 3 COMPLÈTE** : rapport + visualisations enrichis
+  (échange, off/déf, palette). Démo réelle Federer vs Nadal. 141 tests verts.

@@ -1,0 +1,167 @@
+# JOURNAL DE BORD — historique des jalons
+
+> Historique détaillé J0→J15. Le contexte vivant est dans `CLAUDE.md` ;
+> le suivi opérationnel courant dans `TODO.md`.
+
+## Phase 0 — POC validation métrique (J0→J5) ✅
+
+**J0 — Setup données MCP + structure projet** ✅
+Structure de dossiers créée, repo MCP cloné dans `data/raw/`, `scripts/check_data.py`.
+Volume réel = 1 284 276 points hommes ; schéma brut = 14 colonnes (les colonnes
+dérivées `isAce`/`rallyCount`/`isUnforced`… ne sont plus pré-calculées, extraites en J1).
+Les points sont découpés par décennie (`-to-2009`, `-2010s`, `-2020s`), consolidables.
+
+**J1 — Parser les données brutes** ✅ (`loader.py`, `encoder.py`)
+Chargement robuste + typage ; tokenizer `parse_sequence`, `classify_point`,
+`derive_point_features` (reconstruit isAce, rallyCount, isUnforced, Ret, isSvrWinner),
+`encode_rally` (format long par coup). Vainqueur reconstruit = `PtWinner` à 99,99 %
+(200k points). 28 tests. ⚠️ `#`/`@` collé au service = retour adverse forcé/manqué →
+le serveur gagne (`is_unret`), ≠ faute du serveur.
+
+**J2 — Encoder le score en état de Markov** ✅ (`score_parser.py`)
+`is_tiebreak_point`, `parse_point_score`, `encode_state(s)`. État RELATIF AU SERVEUR
+(imposé par AD_IN/AD_OUT). Détection tie-break robuste (tie-breaks longs, super
+tie-breaks, sets à avantages). Validation : 0 anomalie de token sur 1,28 M points.
+14 tests (42 cumulés). ⚠️ le seul 1er point d'un super TB à jeux 0-0 classé jeu normal.
+
+**J3 — V(s) et I(s)** ✅ (`markov.py`)
+Solveur hiérarchique Point→Jeu→Set→Match. `prob_win_game/set/match`, `compute_V`
+(P(perspective gagne le match)), `compute_I`. V(s) = win probability MATCH.
+Validations : `prob_win_game(0.6)`=0.7357 (Newton & Aslam) ; symétrie exacte à 0.5 ;
+monotonie ; BO5 amplifie le favori ; cohérence V/I à 1e-16 ; I(break point) ≫ I(banal).
+15 tests (57 cumulés).
+
+**J4 — SQ_t sur match réel** ✅ (`shot_quality.py`)
+Modèle 2 niveaux : `V_match(s)` (Markov) + `v_point(t)` = P(serveur gagne | échange
+atteint t coups), empirique (`RallyValueModel`). SQ_t = I(s)·Δv_point, attribué au
+frappeur. Validations : télescopage Σ Δv = issue−base à 1e-17 ; winners SQ>0, fautes
+SQ<0. 13 tests (70 cumulés). ⚠️ `v_point` basé sur position dans l'échange (pas de
+tracking) ; découpage Shot_IQ/VACC posé mais non estimé.
+
+**J5 — Validation POC (AUC vs baseline)** ✅ — **Phase 0 validée**
+OOS split par match (5649/1883 matchs). base-rate AUC 0.500 ; baseline score-only
+0.534 ; modèle de valeur **AUC 0.635 / logloss 0.626**. Gain AUC +0.10. Anti-fuite :
+taux estimés sur train uniquement.
+
+## Phase 1 — Extraction et encodage (J6→J10) ✅
+
+**J6 — Profils situationnels agrégés** ✅ (`player_policy.py`)
+`attach_player_identity`, `build_shot_table` (format long, rôle serveur/retourneur via
+parité de `shot_index`, côté via parité des points), `serve_direction_profile` /
+`rally_direction_profile`, `PlayerProfile`. Validation (Federer) : ad-court 1er service
+53% wide / 40% T ; revers 45% croisé. 9 tests (79 cumulés). ⚠️ direction visée connue,
+pas la zone d'origine ; patterns d'échange approximés par type × direction.
+
+**J7 — Policy `pi_p(a|s)` par behavioral cloning** ✅ (`player_policy.py`)
+`BCPolicy` (lissage de Dirichlet vers priori), `fit_population_policy`, `fit_policy`
+(joueur lissé vers population), `evaluate_player_policy` (OOS). `pi_p` bat la policy de
+population OOS pour tous les joueurs à fort volume (Nadal +0.076 log-loss en service,
++0.094 en échange). 7 tests (86 cumulés).
+
+**J8 — `V(a|s)` anti-fuite, OOS** ✅ (`action_value.py`)
+`ActionValueModel` (V(a|s) = P(frappeur gagne | action, contexte), shrinkage
+cellule→contexte→global), `serve_value_events`/`rally_value_events`, `cross_val_values`
+(CV par match). Validation (1200 matchs) : 1er service ≫ 2e (0.72 vs 0.51) ; T/wide >
+body. OOS calibré, corr(V_oos, issue)=0.22 (pas de fuite). 8 tests (94 cumulés).
+NB : `ActionValueModel` est **générique** (context_cols/action_col arbitraires) —
+`rally_value_events` existe déjà mais ne conditionne que sur `shot_type`.
+
+**J9 — Shot_IQ** ✅ (`shot_quality.py`)
+`policy_support`, `shot_iq_from_models` (max_{a∈support} V(a|s) − V(a_chosen|s)),
+`compute_shot_iq` (fold-wise par match). Validation (1500 matchs, service) : Shot_IQ≥0
+partout ; 46% des coups ≈ 0. 4 tests (98 cumulés).
+
+**J10 — VACC + décomposition + pression** ✅ — **Phase 1 terminée**
+`add_decomposition` (VACC = y − V_chosen ; SQ = y − V_best ; SQ = VACC − Shot_IQ_cost,
+vérifiée à 5.5e-17), `point_pressure`. Analyse : sous break point, le coût décisionnel
+ne se dégrade pas, le résidu d'exécution baisse → la pression frappe surtout
+l'EXÉCUTION. 2 tests (100 cumulés). ⚠️ VACC = proxy-résidu (ADR-001).
+
+## Phase 2 — MVP matchup (J11→J15) ✅
+
+**J11 — `PlayerModel`** ✅ (`player_model.py`)
+`MatchupReferences` + `build_references` (population, calculée une fois), `PlayerModel`
++ `build_player_model` (par joueur). Agrégats : tendances de service, `pi_p`,
+prévisibilité (entropie), valeur de service, force de retour, profil pression
+Shot_IQ/VACC (anti-fuite en excluant les matchs du joueur). Validation (Djokovic) :
+retour body 48.8% > wide 38% > T 37%. 3 tests (103 cumulés).
+
+**J12 — Moteur matchup** ✅ (`engine.py`)
+`build_matchup` (+ `find_exploitation_zones`/`find_risk_zones`). `_confront` balaie
+toutes les directions (≥ min_freq) ; impact = fréquence × edge ; edge = taux de retour
+adverse − sa moyenne. Bloc 2 (Y sert, X retourne), Bloc 3 (X sert, Y retourne),
+`_pressure_fragility`. Validation (Alcaraz vs Djokovic) : exploit n°1 = 2e service body
+de Djokovic (edge +0.081). 6 tests (109 cumulés). ⚠️ **limité au service/retour**.
+
+**J13 — Générateur de rapport 3 blocs** ✅ (`report.py`)
+`generate_report`/`render_report`, `render_opponent_profile`/`render_exploitation`/
+`render_risks`. Chaque assertion sourcée (métrique + n). Sortie ASCII-robuste.
+5 tests (114 cumulés).
+
+**J14 — Visualisations** ✅ (`viz/heatmaps.py`, `viz/charts.py`)
+`serve_direction_heatmap`, `return_strength_chart`, `pressure_chart`,
+`matchup_impact_chart`, `plot_win_probability`. Retournent des `Figure`. 5 tests
+headless (119 cumulés). ⚠️ grille de zones fine non tracée (tracking, ADR-002).
+
+**J15 — Démo bout-en-bout** ✅ — **Phase 2 terminée**
+`notebooks/04_matchup_report.ipynb` exécutable. Djokovic vs Federer : exploit = 2e
+service body de Federer (edge +0.084). Rapport + 4 figures rendus.
+
+## Phase 3 — Enrichissement tactique (J16→J24) ✅
+
+**J16 — Fix cellules dupliquées** ✅ (`engine.py`, `player_model.py`)
+Cause racine : assertions par contexte de service (côté×balle×direction) mais force
+de retour keyée plus grossièrement → chiffres identiques entre assertions. Clé de
+retour portée au contexte de service COMPLET (`serve_side`×`serve_num`×direction) ;
+chaque assertion a sa propre sous-population. Edge en différence-de-différences vs la
+population (retire l'effet structurel « le corps est mieux retourné partout »). Test
+`test_no_duplicated_return_cells_across_serve_sides` (échoue avant, passe après). 121 tests.
+
+**J17 — Axe offensif/défensif** ✅ (`encoder.py`, `player_policy.py`)
+`off_def_band` ∈ {repoussé < neutre < dans_le_court < filet}, bande ORDINALE (pas
+métrique, ADR-004 §1) reconstruite depuis les marqueurs MCP (position `+`/`-`/`=`,
+familles de filet, lob, profondeur du coup reçu). Exposée dans `build_shot_table`.
+Validation réelle : neutre 81%, filet 5% ; Federer 11% filet vs Nadal 4%. 124 tests.
+
+**J18 — Taxonomie de palette** ✅ (`player_policy.py`)
+`shot_palette` → (game_phase, skill_type) depuis type MCP + position + bande + coup
+reçu. `palette_profile` : fréquence de chaque compétence par phase. Validation :
+Federer volée 4.7% + approche 3.9% vs Nadal 1.5% + 2.2%. 126 tests.
+
+**J19 — Contexte d'échange enrichi pour V(a|s)** ✅ (`action_value.py`)
+`rally_value_events` conditionne V(a|s) sur `RALLY_CONTEXT` = [shot_type, off_def_band,
+game_phase, importance] — passé en `context_cols` à `ActionValueModel` (pas de nouvel
+estimateur, ADR-004 ancrage). Anti-fuite (CV par match) inchangée. Validation réelle :
+V_oos calibrée (0.4789 = taux réel), corr(V_oos, issue)=0.062. 128 tests.
+
+**J20 — Séquences tactiques** ✅ (`sequences.py`, nouveau)
+Unité = paire de coups consécutifs, lue du point de vue d'un joueur de référence
+(ADR-005). `shot_value_table` (Δv télescopique, Σ = issue−base), `extract_pairs`
+(Δv orientés référence, `seq_value` = somme), `attach_pair_decomposition` (Shot_IQ/
+VACC du coup de référence). Tests : télescopage, coup décisif > 0 pour le vainqueur. 134 tests.
+
+**J21 — Repli hiérarchique** ✅ (`sequences.py`)
+`hierarchical_sequence_value` : niveau complet → contexte → global ; valeur lue au
+niveau retenu, lissage RÉUTILISANT `ActionValueModel` (alpha/beta), `context_level`
+exposé (ADR-005 §1). Test : cellule rare retombe sur contexte/global, fréquente garde
+complet. 135 tests.
+
+**J22 — Détection hybride de patterns** ✅ (`sequences.py`)
+(a) Catalogue nommé (serve+1, approche→volée, amortie→lob, retour→filet, passing) par
+matcheurs explicites sur les coups consécutifs du joueur. (b) n-grammes émergents
+(bande/phase/compétence) sous seuil plancher (ADR-005 §2). Validation : Federer
+serve+1=1164, approche→volée=345, passing=128. 137 tests.
+
+**J23 — Moteur matchup généralisé + seuil plancher** ✅ (`engine.py`, `player_model.py`)
+`_confront` refactorisé en `_confront_axis` générique (service ET échange). `PlayerModel`
+gagne `rally_profile` (tendance de fond par bande) et `rally_defense` (P(gagne | subit
+(bande, direction)), miroirs du couple service/retour). `build_matchup` ajoute
+`exploit_rally`/`risks_rally` + seuil plancher (`below_floor`) ; `displayable()` exclut
+les assertions sous plancher. Validation réelle (Federer vs Nadal) : assertions
+d'échange sourcées (n 379-5872), zéro doublon, zéro sous-plancher affiché. 138 tests.
+
+**J24 — Rapport + visualisations enrichis** ✅ — **Phase 3 terminée**
+`PlayerModel` gagne `palette` + `off_def`. Rapport : Bloc 1 section Style (axe off/déf +
+palette par phase), Blocs 2/3 section « En échange » (assertions rally sourcées, floor
+appliqué). Viz : `palette_chart` (compétence×phase) + `rally_impact_chart`. Démo réelle
+Federer vs Nadal rendue de bout en bout (rapport 3 blocs enrichis + 6 figures). 141 tests.

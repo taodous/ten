@@ -1,0 +1,138 @@
+# DÉCISIONS D'ARCHITECTURE (ADR)
+
+> Décisions structurantes et leur justification. Complète la roadmap sans la
+> remplacer (jalons opérationnels dans `TODO.md`).
+
+## ADR-001 — Shot_IQ / VACC estimés sur MCP, sans tracking (juin 2026)
+
+**Statut** : ACCEPTÉE. S'applique à Phase 1+ et conditionne Phases 0→3.
+
+**Contexte.** Le découpage `SQ_t = Shot_IQ_t + VACC_t` supposait deux sources :
+`pi_p` pour la décision et des coordonnées (x,y) + cinématique pour l'exécution.
+
+**Décision.** POC et Phases 1–3 reposent **exclusivement sur le MCP**, sans
+dépendance au tracking :
+- **Shot_IQ (décision)** estimé sur le volume MCP complet :
+  `Shot_IQ_t = max_{a ∈ support(pi_p)} V(a|s) − V(a_chosen|s)`. Aucun tracking requis.
+- **VACC (exécution)** estimé **par résidu** : `VACC_t = SQ_t − Shot_IQ_t`.
+
+**Justification.** (1) La contribution différenciante porte sur la décision,
+mesurable sur MCP. (2) Aucune source libre de coordonnées à grande échelle. (3)
+L'annotation manuelle n'est pas viable en volume. (4) La thèse « séparer dégradation
+de décision et d'exécution sous pression » se démontre via le comportement comparé de
+Shot_IQ et du résidu.
+
+**Limite assumée.** Le VACC-résidu absorbe le bruit d'estimation de V(a|s) et la
+granularité grossière de l'espace d'action MCP → proxy, à présenter comme tel.
+Deux pièges à neutraliser : **fuite** (issue du coup ∉ valeur de l'action → CV par
+match) ; **sélection** (max sur support de `pi_p` seul, jamais l'espace théorique).
+
+## ADR-002 — Pipeline Computer Vision : différé, backlog produit (juin 2026)
+
+**Statut** : ACCEPTÉE (différé). Réévaluation Phase 3/4.
+
+**Décision.** Pipeline de tracking de balle par vision conservé au backlog, hors
+chemin critique. Architecture cible : TrackNetV3 (détection balle) + homographie du
+court (pixels → mètres) + vitesse par Δposition/Δt. Hauteur/z non résoluble en
+monovue. Jointure coup-à-coup vidéo ↔ MCP.
+
+**Rôle attendu.** Validation externe du VACC-résidu sur un échantillon ciblé (une
+finale suffit) : vérifier que le résidu corrèle avec un VACC mesuré. Aucun volume
+requis.
+
+**Justification du report.** Construire l'outil de validation avant la chose à valider
+inverserait l'ordre logique. Chantier d'ingénierie vidéo lourd, retour faible tant que
+le POC n'est pas établi.
+
+**Note produit.** Le tracking est jugé nécessaire à la conviction commerciale →
+prérequis probable de Phase 4 (produit), pas du POC. À rapprocher de la contrainte de
+licence (MCP CC-BY-NC-SA) qui impose de toute façon de sourcer des données
+commercialisables en Phase produit.
+
+## ADR-003 — Valeur de retour conditionnée au profil du serveur (juin 2026)
+
+**Statut** : ACCEPTÉE. Intégrée à l'enrichissement Phase 3.
+
+**Contexte.** La force de retour de Y était estimée comme moyenne de population
+(P(gagne | direction subie)), sans tenir compte de QUI sert.
+
+**Décision.** La valeur de retour doit être conditionnée au **profil du serveur
+spécifique** (sa distribution de directions/vitesses/contexte), pas à la moyenne de
+population, dès que l'échantillon le permet (sinon repli vers la population, cf.
+ADR-005 repli hiérarchique).
+
+**Justification.** Un bon retourneur face à un gros serveur ≠ face à un serveur moyen.
+La pertinence du Bloc 2/3 dépend de cette conditionnalité.
+
+## ADR-004 — Analyse tactique globale : palette, axe off/déf, séquences (juin 2026)
+
+**Statut** : ACCEPTÉE. Cœur de la Phase 3.
+
+**Contexte.** Le moteur matchup (J12) ne croise que service ↔ retour. Le besoin réel
+est une **analyse tactique globale** révélant les failles du jeu adverse en échange.
+
+**Décisions.**
+
+1. **Axe offensif/défensif.** Concept : 0 à la baseline, croissant vers le filet,
+   décroissant derrière (idée d'un score par mètre). Implémentation POC : **bandes
+   ordinales** (ex. `repoussé` / `neutre` / `dans le court` / `filet`) reconstruites
+   depuis les indices MCP (marqueurs d'approche `+`, volées `v`/`z`, profondeur du coup
+   précédent…). **Pas** de valeur métrique continue — réservée au tracking (ADR-002).
+
+2. **Taxonomie de palette tennistique.** Au-delà de CD/revers de fond, catégoriser les
+   composantes du jeu :
+   - **Phase de jeu** : défense · neutre · construction/agression · transition
+     (approche) · filet.
+   - **Type de coup / compétence** : CD de fond · revers de fond · slice · volée
+     (CD/revers) · smash · amorti · lob · coup d'approche · passing shot · retour.
+   Extraite depuis les codes MCP de type de coup et le contexte de séquence.
+
+3. **Unité d'analyse = la séquence, pas le coup isolé** (un coup isolé est trop
+   bruité). Fenêtre atomique = **paire (coup_t → coup_t+1)** ; extension à des triplets
+   seulement quand l'échantillon le permet.
+
+4. **Conditionnement contextuel complet** : importance du point (haute/basse) × phase
+   du point × côté, croisé avec zone d'origine et bande off/déf. Soumis au repli
+   hiérarchique (ADR-005) et au seuil plancher.
+
+5. **Shot_IQ/VACC à tous les niveaux** : stockés par coup ET agrégés sur la séquence
+   (somme des Δv). Décomposition décision/exécution conservée à chaque niveau (ADR-001).
+
+6. **Détection de patterns hybride** : catalogue de patterns nommés (serve+1,
+   approche→volée, amortie→lob, retour agressif→prise de filet, passing…) **plus**
+   détection libre de n-grammes émergents (zone+type+phase), nommés a posteriori.
+
+7. **Symétrie X/Y** : la palette et les séquences alimentent à la fois le Bloc 2
+   (exploiter Y) et le Bloc 3 (risques de X), comme le couple service/retour actuel.
+
+**Ancrage de la valeur.** La valeur d'une séquence reste ancrée sur `striker_won`
+(P(le frappeur gagne le point) — solution déjà en place dans `action_value.py`), via
+`rally_value_events` au **contexte enrichi** (zone, phase, bande off/déf, importance).
+On n'introduit PAS de proxy « coup n+1 » : l'estimateur existant suffit, il faut
+seulement élargir son contexte.
+
+## ADR-005 — Repli hiérarchique de contexte + seuil plancher (juin 2026)
+
+**Statut** : ACCEPTÉE. Conditionne la fiabilité de la Phase 3.
+
+**Contexte.** Le conditionnement complet (importance × phase × côté × zone × paire de
+coups) fragmente fortement les échantillons. C'est la cause mécanique du bug de
+cellules dupliquées (J16).
+
+**Décisions.**
+
+1. **Repli hiérarchique.** Pour chaque séquence, tenter le contexte complet ; si
+   `n < seuil`, retomber automatiquement sur un contexte plus grossier (p. ex.
+   importance × phase, puis phase seule, puis global) plutôt que de jeter la séquence.
+   Réutiliser le mécanisme de shrinkage cellule→contexte→global déjà présent dans
+   `ActionValueModel` (paramètres `alpha`/`beta`) plutôt que d'en réécrire un.
+
+2. **Seuil plancher strict.** Une séquence/assertion n'est **reportée** que si son
+   effectif au niveau de contexte retenu dépasse un plancher cohérent (point de départ
+   proposé : `n ≥ 30` occurrences ; à calibrer empiriquement, ≥ le `min_serve=20`
+   actuel du service car les contextes d'échange sont plus rares). En-dessous, la
+   séquence est conservée pour l'agrégation mais non affichée dans le rapport.
+
+**Justification.** Préserve les patterns rares (via repli) tout en garantissant qu'aucune
+assertion affichée ne repose sur un échantillon trop faible — exigence déjà flaggée
+(« robustness thresholds à définir avant génération de rapport »).
