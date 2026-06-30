@@ -20,8 +20,12 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from src.models import action_value
 from src.models import player_policy as pp
 from src.models import shot_quality
+
+# Seuil plancher par défaut d'une assertion de séquence (ADR-005 §2).
+DEFAULT_FLOOR = 30
 
 # Contexte enrichi porté par chaque coup d'une séquence (J17/J18/J19).
 SHOT_CONTEXT = ["skill_type", "game_phase", "off_def_band", "direction"]
@@ -193,3 +197,75 @@ def summarize_pairs(
     g = pairs.groupby(by, dropna=False)["seq_value"].agg(n="size", mean_value="mean").reset_index()
     g = g[g["n"] >= min_count]
     return g.sort_values("mean_value", ascending=False).reset_index(drop=True)
+
+
+# --------------------------------------------------------------------------
+# J21 — Conditionnement à repli hiérarchique (ADR-005 §1)
+# --------------------------------------------------------------------------
+#
+# Le conditionnement complet fragmente les échantillons. Pour chaque cellule de
+# contexte, on tente le niveau COMPLET (context_cols × split_col) ; si n < seuil,
+# on retombe sur le niveau CONTEXTE (context_cols seul), puis sur le GLOBAL. La
+# valeur reportée est celle du niveau retenu, le lissage cellule→contexte→global
+# étant celui d'`ActionValueModel` (alpha/beta) — on NE réécrit pas de mécanisme
+# parallèle (ADR-005 §1). Exemple ADR : split=importance, contexte=phase.
+
+
+def hierarchical_sequence_value(
+    pairs: pd.DataFrame,
+    context_cols: list[str],
+    split_col: str,
+    target: str = "seq_value",
+    threshold: int = DEFAULT_FLOOR,
+    alpha: float = 20.0,
+    beta: float = 50.0,
+) -> pd.DataFrame:
+    """Valeur de séquence par cellule, avec repli hiérarchique de contexte (J21).
+
+    Hiérarchie : (context_cols × split_col) -> context_cols -> global. La valeur
+    reportée est lue au niveau RETENU (le plus fin dont l'effectif atteint
+    `threshold`) ; le lissage intra-niveau réutilise `ActionValueModel` (alpha :
+    cellule->contexte ; beta : contexte->global).
+
+    Args:
+        pairs: paires de séquence (`extract_pairs`), avec `target`, `context_cols`,
+            `split_col`.
+        context_cols: colonnes du contexte intermédiaire (ex. ["phase_1"]).
+        split_col: colonne du split le plus fin (ex. "importance").
+        target: colonne de valeur à agréger (défaut `seq_value`).
+        threshold: effectif plancher d'un niveau pour être retenu.
+        alpha, beta: forces de lissage (réutilisées telles quelles d'ActionValueModel).
+
+    Returns:
+        DataFrame : context_cols, split_col, n (effectif de la cellule complète),
+        value (au niveau retenu), context_level ("complet"/"contexte"/"global").
+    """
+    cols = context_cols + [split_col, "n", "value", "context_level"]
+    if len(pairs) == 0:
+        return pd.DataFrame(columns=cols)
+
+    actions = tuple(sorted(pairs[split_col].dropna().astype(str).unique()))
+    ev = pairs.copy()
+    ev[split_col] = ev[split_col].astype(str)
+    model = action_value.fit_action_value(
+        ev, context_cols, split_col, actions, target=target, alpha=alpha, beta=beta
+    )
+    ctx_counts = ev.groupby(context_cols, dropna=False).size()
+
+    rows = []
+    for key, grp in ev.groupby(context_cols + [split_col], dropna=False):
+        key = key if isinstance(key, tuple) else (key,)
+        ctx, split = key[:-1], key[-1]
+        n_cell = len(grp)
+        n_ctx = int(ctx_counts.loc[ctx if len(ctx) > 1 else ctx[0]])
+        if n_cell >= threshold:
+            level, value = "complet", model.value(ctx, split)
+        elif n_ctx >= threshold:
+            level, value = "contexte", model.context_mean_.get(ctx, model.global_)
+        else:
+            level, value = "global", model.global_
+        rows.append(
+            {**dict(zip(context_cols, ctx)), split_col: split,
+             "n": n_cell, "value": float(value), "context_level": level}
+        )
+    return pd.DataFrame(rows, columns=cols)

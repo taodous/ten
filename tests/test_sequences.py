@@ -122,3 +122,35 @@ def test_extract_pairs_empty():
     out = sequences.extract_pairs(empty, "Alice")
     assert len(out) == 0
     assert list(out.columns) == sequences.PAIR_COLS
+
+
+# --- J21 : repli hiérarchique ----------------------------------------------
+
+def test_hierarchical_fallback_retained_levels():
+    rows = []
+
+    def add(phase, imp, val, k):
+        rows.extend([{"phase_1": phase, "importance": imp, "seq_value": val}] * k)
+
+    add("neutre", "low", 0.2, 40)     # cellule peuplée -> niveau COMPLET
+    add("neutre", "high", 0.9, 5)     # cellule rare mais phase neutre (45) -> CONTEXTE
+    add("defense", "low", -0.5, 3)    # phase defense (3) trop rare -> GLOBAL
+    pairs = pd.DataFrame(rows)
+
+    out = sequences.hierarchical_sequence_value(
+        pairs, ["phase_1"], "importance", threshold=30
+    )
+    level = out.set_index(["phase_1", "importance"])["context_level"].to_dict()
+    assert level[("neutre", "low")] == "complet"
+    assert level[("neutre", "high")] == "contexte"        # repli : phase seule
+    assert level[("defense", "low")] == "global"          # repli : global
+
+    # Niveau global -> valeur = moyenne globale.
+    gval = out[out["context_level"] == "global"]["value"].iloc[0]
+    assert gval == pytest.approx(pairs["seq_value"].mean())
+    # Niveau complet -> reflète la cellule (~0.2), pas la valeur rare voisine (0.9).
+    cval = out[(out["phase_1"] == "neutre") & (out["importance"] == "low")]["value"].iloc[0]
+    assert abs(cval - 0.2) < 0.1
+    # La cellule rare et le global ne sont PAS lus à leur valeur brute trompeuse.
+    hi = out[(out["phase_1"] == "neutre") & (out["importance"] == "high")]["value"].iloc[0]
+    assert hi != pytest.approx(0.9)
