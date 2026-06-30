@@ -154,3 +154,45 @@ def test_hierarchical_fallback_retained_levels():
     # La cellule rare et le global ne sont PAS lus à leur valeur brute trompeuse.
     hi = out[(out["phase_1"] == "neutre") & (out["importance"] == "high")]["value"].iloc[0]
     assert hi != pytest.approx(0.9)
+
+
+# --- J22 : détection hybride de patterns ------------------------------------
+
+def _net_point_match():
+    matches = pd.DataFrame({"match_id": ["m"], "Player 1": ["Alice"], "Player 2": ["Bob"]})
+    # Alice sert (4), Bob retourne (b3), Alice approche (f1+), Bob (b2), Alice volée gagnante (v3).
+    # Coups d'Alice : service (idx0), approche (idx2), volée (idx4).
+    points = pd.DataFrame(
+        {
+            "match_id": ["m"], "Pt": [1],
+            "Set1": [0], "Set2": [0], "Gm1": [0], "Gm2": [0],
+            "Pts": ["0-0"], "TbSet": [0], "Svr": [1],
+            "1st": ["4b3f1+b2v3*"], "2nd": [""], "PtWinner": [1],
+        }
+    )
+    return points, matches
+
+
+def test_named_catalog_detects_known_patterns():
+    points, matches = _net_point_match()
+    shots = pp.build_shot_table(points, matches)
+    pat = sequences.detect_named_patterns(shots, "Alice", min_count=1)
+    found = set(pat["pattern"])
+    # serve -> approche = serve+1 ; approche -> volée = montée au filet.
+    assert "serve+1" in found
+    assert "approche->volee" in found
+    # Bob n'a joué que des coups de fond -> aucun pattern de filet.
+    pat_bob = sequences.detect_named_patterns(shots, "Bob", min_count=1)
+    assert "approche->volee" not in set(pat_bob["pattern"])
+
+
+def test_emergent_ngrams_respect_floor():
+    points, matches = _net_point_match()
+    shots = pp.build_shot_table(points, matches)
+    # Sous le plancher (une seule occurrence de chaque n-gramme) -> rien.
+    assert len(sequences.detect_emergent_ngrams(shots, "Alice", floor=30)) == 0
+    # Plancher abaissé -> les enchaînements d'Alice émergent.
+    low = sequences.detect_emergent_ngrams(shots, "Alice", floor=1)
+    assert len(low) >= 1
+    assert {"ngram", "n"} <= set(low.columns)
+    assert (low["n"] >= 1).all()

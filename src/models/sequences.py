@@ -269,3 +269,139 @@ def hierarchical_sequence_value(
              "n": n_cell, "value": float(value), "context_level": level}
         )
     return pd.DataFrame(rows, columns=cols)
+
+
+# --------------------------------------------------------------------------
+# J22 — Détection hybride de patterns (ADR-004 §6)
+# --------------------------------------------------------------------------
+#
+# Deux voies complémentaires :
+#  (a) CATALOGUE nommé : patterns tennistiques connus, reconnus par des matcheurs
+#      explicites (serve+1, approche->volée, amortie->lob, retour->filet, passing).
+#  (b) DÉTECTION LIBRE : n-grammes (zone/bande + compétence + phase) les plus
+#      saillants par joueur, nommés a posteriori, sous SEUIL PLANCHER (ADR-005 §2).
+#
+# Unité = les coups CONSÉCUTIFS DU JOUEUR (sa frappe k puis k+1) : un combo comme
+# approche->volée enchaîne les coups DU joueur (l'adversaire frappe entre les deux).
+
+_OWN_PAIR_COLS = [
+    "match_id", "Pt", "player", "idx_a", "idx_b",
+    "skill_a", "skill_b", "band_a", "band_b", "phase_a", "phase_b", "pos_a", "pos_b",
+]
+
+
+def own_consecutive_pairs(shots: pd.DataFrame, player: str) -> pd.DataFrame:
+    """Paires de coups CONSÉCUTIFS d'un même joueur (sa frappe k -> k+1).
+
+    Args:
+        shots: table de coups (`build_shot_table`).
+        player: joueur dont on lit l'enchaînement de coups.
+
+    Returns:
+        DataFrame (`_OWN_PAIR_COLS`) : une ligne par enchaînement de deux coups
+        successifs du joueur dans un point (compétence, bande, phase, position).
+    """
+    pal = pp.add_palette(shots)
+    p = pal[pal["hitter"] == player].sort_values(["match_id", "Pt", "shot_index"])
+    rows = []
+    for (mid, pt), g in p.groupby(["match_id", "Pt"], sort=False):
+        g = g.reset_index(drop=True)
+        for i in range(len(g) - 1):
+            a, b = g.iloc[i], g.iloc[i + 1]
+            rows.append(
+                {
+                    "match_id": mid, "Pt": pt, "player": player,
+                    "idx_a": int(a["shot_index"]), "idx_b": int(b["shot_index"]),
+                    "skill_a": a["skill_type"], "skill_b": b["skill_type"],
+                    "band_a": a["off_def_band"], "band_b": b["off_def_band"],
+                    "phase_a": a["game_phase"], "phase_b": b["game_phase"],
+                    "pos_a": a["position"], "pos_b": b["position"],
+                }
+            )
+    return pd.DataFrame(rows, columns=_OWN_PAIR_COLS)
+
+
+# Matcheurs explicites du catalogue (chacun prend une ligne d'`own_consecutive_pairs`).
+def _is_serve_plus_one(r) -> bool:
+    return r.skill_a == "service" and r.skill_b in ("cd_fond", "revers_fond", "approche")
+
+
+def _is_approach_volley(r) -> bool:
+    return (r.skill_a == "approche" or r.pos_a == "approach") and r.skill_b == "volee"
+
+
+def _is_dropshot_lob(r) -> bool:
+    return r.skill_a == "amorti" and r.skill_b == "lob"
+
+
+def _is_aggressive_return_net(r) -> bool:
+    return r.skill_a == "retour" and (r.skill_b in ("volee", "approche") or r.band_b == "filet")
+
+
+def _is_passing(r) -> bool:
+    return r.skill_a == "passing" or r.skill_b == "passing"
+
+
+NAMED_PATTERNS = {
+    "serve+1": _is_serve_plus_one,
+    "approche->volee": _is_approach_volley,
+    "amortie->lob": _is_dropshot_lob,
+    "retour_agressif->filet": _is_aggressive_return_net,
+    "passing": _is_passing,
+}
+
+
+def detect_named_patterns(
+    shots: pd.DataFrame, player: str, min_count: int = 1
+) -> pd.DataFrame:
+    """Détecte les patterns NOMMÉS du catalogue dans le jeu d'un joueur (J22a).
+
+    Args:
+        shots: table de coups (`build_shot_table`).
+        player: joueur analysé.
+        min_count: effectif minimal d'un pattern pour le reporter.
+
+    Returns:
+        DataFrame : pattern (nom), n (occurrences), trié par n décroissant.
+    """
+    pairs = own_consecutive_pairs(shots, player)
+    rows = []
+    for name, matcher in NAMED_PATTERNS.items():
+        n = int(sum(matcher(r) for r in pairs.itertuples())) if len(pairs) else 0
+        if n >= min_count:
+            rows.append({"pattern": name, "n": n})
+    return pd.DataFrame(rows, columns=["pattern", "n"]).sort_values(
+        "n", ascending=False
+    ).reset_index(drop=True)
+
+
+def detect_emergent_ngrams(
+    shots: pd.DataFrame, player: str, floor: int = DEFAULT_FLOOR, top: int = 10
+) -> pd.DataFrame:
+    """Détection LIBRE des n-grammes (bande+compétence+phase) saillants (J22b).
+
+    N-gramme = enchaînement `band_a/phase_a/skill_a -> skill_b`. Seuls les
+    enchaînements dont l'effectif atteint le SEUIL PLANCHER sont retournés
+    (ADR-005 §2) ; ils sont nommés a posteriori par leur signature.
+
+    Args:
+        shots: table de coups (`build_shot_table`).
+        player: joueur analysé.
+        floor: seuil plancher d'occurrences pour qu'un n-gramme émerge.
+        top: nombre maximal de n-grammes retournés.
+
+    Returns:
+        DataFrame : ngram (signature lisible), n, trié par n décroissant
+        (vide si aucun n-gramme n'atteint le plancher).
+    """
+    pairs = own_consecutive_pairs(shots, player)
+    if len(pairs) == 0:
+        return pd.DataFrame(columns=["ngram", "n"])
+    sig = (
+        pairs["band_a"].astype(str) + "/" + pairs["phase_a"].astype(str) + "/"
+        + pairs["skill_a"].astype(str) + " -> " + pairs["skill_b"].astype(str)
+    )
+    g = sig.value_counts().reset_index()
+    g.columns = ["ngram", "n"]
+    g = g[g["n"] >= floor]
+    return g.sort_values("n", ascending=False).head(top).reset_index(drop=True)
