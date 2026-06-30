@@ -74,6 +74,60 @@ UNFORCED = "@"
 FORCED = "#"
 ENDINGS = {WINNER, UNFORCED, FORCED}
 
+# --- Axe offensif/défensif (J17, ADR-004 §1) -------------------------------
+# Bande ORDINALE de position de contact, du plus défensif au plus offensif.
+# Proxy MCP (pas de tracking) : marqueurs de position (`+`/`-`/`=`), familles de
+# coups de filet, type de coup défensif (lob) et profondeur du coup PRÉCÉDENT
+# (un coup reçu profond repousse le frappeur ; un coup court le fait avancer).
+OFF_DEF_BANDS = ("repousse", "neutre", "dans_le_court", "filet")
+OFF_DEF_RANK = {b: i for i, b in enumerate(OFF_DEF_BANDS)}
+
+# Familles de coups joués au filet (position offensive avancée).
+NET_SHOT_TYPES = {
+    "volley", "overhead", "backhand_volley", "backhand_overhead",
+    "forehand_halfvolley", "backhand_halfvolley",
+    "forehand_swinging_volley", "backhand_swinging_volley",
+}
+# Coups typiquement défensifs (joué en étant repoussé).
+DEFENSIVE_SHOT_TYPES = {"lob", "backhand_lob"}
+
+
+def classify_off_def_band(event: dict, prev_event: dict | None = None) -> str:
+    """Bande ordinale offensive/défensive d'un coup (J17).
+
+    Priorité : marqueur de position explicite > famille du coup (filet, lob) >
+    profondeur du coup PRÉCÉDENT (reçu). Le service est neutre par convention.
+
+    Args:
+        event: coup décodé (`parse_sequence`), clés `shot_type`, `position`...
+        prev_event: coup précédent du point (None pour le service), pour lire la
+            profondeur du coup reçu.
+
+    Returns:
+        Une des bandes de `OFF_DEF_BANDS` (du plus défensif au plus offensif).
+    """
+    st = event.get("shot_type")
+    pos = event.get("position")
+    if st == "serve":
+        return "neutre"
+    # 1) Position de contact explicitement annotée.
+    if st in NET_SHOT_TYPES or pos == "net":
+        return "filet"
+    if pos == "approach":
+        return "dans_le_court"
+    if pos == "baseline":
+        return "neutre"
+    # 2) Coup défensif typé.
+    if st in DEFENSIVE_SHOT_TYPES:
+        return "repousse"
+    # 3) Proxy par la profondeur du coup reçu (précédent).
+    prev_depth = prev_event.get("depth") if prev_event else None
+    if prev_depth == "deep":
+        return "repousse"
+    if prev_depth == "shallow":
+        return "dans_le_court"
+    return "neutre"
+
 _SERVE_DIR_CHARS = set(SERVE_DIRECTIONS)
 _SHOT_TYPE_CHARS = set(SHOT_TYPES)
 _DIRECTION_CHARS = set(SHOT_DIRECTIONS)
@@ -353,7 +407,9 @@ def encode_rally(points: pd.DataFrame) -> pd.DataFrame:
         deciding = first if first_in else second
         source = "1st" if first_in else "2nd"
 
-        for shot_index, event in enumerate(parse_sequence(deciding)):
+        events = parse_sequence(deciding)
+        for shot_index, event in enumerate(events):
+            prev_event = events[shot_index - 1] if shot_index > 0 else None
             rows.append(
                 {
                     "match_id": row.get("match_id") if has_id else None,
@@ -361,6 +417,7 @@ def encode_rally(points: pd.DataFrame) -> pd.DataFrame:
                     "row_index": idx,
                     "serve": source,
                     "shot_index": shot_index,
+                    "off_def_band": classify_off_def_band(event, prev_event),
                     **event,
                 }
             )

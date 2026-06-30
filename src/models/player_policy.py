@@ -113,7 +113,8 @@ def build_shot_table(points: pd.DataFrame, matches: pd.DataFrame) -> pd.DataFram
 
     Returns:
         DataFrame long, colonnes : match_id, Pt, shot_index, hitter, role
-        ("server"/"returner"), shot_type, direction, depth, ending, serve_num
+        ("server"/"returner"), shot_type, direction, depth, ending,
+        off_def_band (bande ordinale offensive/défensive, J17), serve_num
         ("1st"/"2nd", balle du point), serve_side ("deuce"/"ad"), is_tiebreak.
     """
     if len(points) == 0:
@@ -121,8 +122,8 @@ def build_shot_table(points: pd.DataFrame, matches: pd.DataFrame) -> pd.DataFram
             columns=[
                 "match_id", "Pt", "shot_index", "hitter", "role",
                 "server_name", "returner_name", "shot_type",
-                "direction", "depth", "ending", "serve_num", "serve_side",
-                "is_tiebreak",
+                "direction", "depth", "ending", "off_def_band", "serve_num",
+                "serve_side", "is_tiebreak",
             ]
         )
 
@@ -146,8 +147,8 @@ def build_shot_table(points: pd.DataFrame, matches: pd.DataFrame) -> pd.DataFram
             columns=[
                 "match_id", "Pt", "shot_index", "hitter", "role",
                 "server_name", "returner_name", "shot_type",
-                "direction", "depth", "ending", "serve_num", "serve_side",
-                "is_tiebreak",
+                "direction", "depth", "ending", "off_def_band", "serve_num",
+                "serve_side", "is_tiebreak",
             ]
         )
     shots = rally.merge(point_ctx, on="row_index", how="left")
@@ -164,8 +165,8 @@ def build_shot_table(points: pd.DataFrame, matches: pd.DataFrame) -> pd.DataFram
         [
             "match_id", "Pt", "shot_index", "hitter", "role",
             "server_name", "returner_name", "shot_type",
-            "direction", "depth", "ending", "serve_num", "serve_side",
-            "is_tiebreak",
+            "direction", "depth", "ending", "off_def_band", "serve_num",
+            "serve_side", "is_tiebreak",
         ]
     ].reset_index(drop=True)
 

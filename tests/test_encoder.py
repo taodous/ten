@@ -190,3 +190,53 @@ def test_encode_rally_explodes_points_to_shots():
     assert len(long) == 4
     assert set(long["shot_index"]) == {0, 1, 2}
     assert (long[long["Pt"] == 1]["shot_index"] == 0).all()
+
+
+# --- off_def_band (J17) ----------------------------------------------------
+
+def test_off_def_band_is_ordinal():
+    assert encoder.OFF_DEF_RANK["repousse"] < encoder.OFF_DEF_RANK["neutre"]
+    assert encoder.OFF_DEF_RANK["neutre"] < encoder.OFF_DEF_RANK["dans_le_court"]
+    assert encoder.OFF_DEF_RANK["dans_le_court"] < encoder.OFF_DEF_RANK["filet"]
+
+
+def test_off_def_band_classification_rules():
+    band = encoder.classify_off_def_band
+    # Service : neutre par convention.
+    assert band({"shot_type": "serve"}) == "neutre"
+    # Volée / coup au filet -> filet (le plus offensif).
+    assert band({"shot_type": "volley"}) == "filet"
+    assert band({"shot_type": "forehand", "position": "net"}) == "filet"
+    # Coup d'approche -> dans le court.
+    assert band({"shot_type": "forehand", "position": "approach"}) == "dans_le_court"
+    # Marqueur baseline explicite -> neutre (pas écrasé par la profondeur reçue).
+    assert band({"shot_type": "backhand", "position": "baseline"},
+                {"shot_type": "forehand", "depth": "deep"}) == "neutre"
+    # Lob -> défensif.
+    assert band({"shot_type": "lob"}) == "repousse"
+    # Proxy par profondeur du coup reçu : profond -> repoussé ; court -> dans le court.
+    assert band({"shot_type": "forehand"}, {"shot_type": "backhand", "depth": "deep"}) == "repousse"
+    assert band({"shot_type": "forehand"}, {"shot_type": "backhand", "depth": "shallow"}) == "dans_le_court"
+    # Coup de fond sans indice -> neutre.
+    assert band({"shot_type": "forehand"}, {"shot_type": "backhand"}) == "neutre"
+
+
+def test_off_def_band_distribution_net_rare_neutral_dominant():
+    # Échanges majoritairement de fond (neutre), avec de rares montées au filet.
+    baseline_rally = "4f1b3f1b3f1b3*"      # service + 6 coups de fond sans indice -> neutre
+    net_point = "4f1v1*"                    # service + CD + volée gagnante (1 filet)
+    points = pd.DataFrame(
+        {
+            "match_id": ["m1"] * 6,
+            "Pt": list(range(1, 7)),
+            "1st": [baseline_rally] * 5 + [net_point],
+            "2nd": [""] * 6,
+        }
+    )
+    long = encoder.encode_rally(points)
+    assert "off_def_band" in long.columns
+    counts = long["off_def_band"].value_counts()
+    # neutre domine largement ; filet est rare (une seule volée).
+    assert counts.idxmax() == "neutre"
+    assert counts.get("filet", 0) == 1
+    assert counts["neutre"] > counts.get("filet", 0)
