@@ -222,3 +222,66 @@ def test_evaluate_player_policy_structure_and_gain():
         assert key in res
     assert res["n_test"] > 0
     assert res["gain"] > 0                                   # Alice plus prévisible que la population
+
+
+# --- J18 : taxonomie de palette --------------------------------------------
+
+def test_shot_palette_classification():
+    sp = pp.shot_palette
+    assert sp("serve", None, "neutre", 0) == ("service", "service")
+    assert sp("forehand", None, "neutre", 1) == ("retour", "retour")
+    assert sp("volley", "net", "filet", 4) == ("filet", "volee")
+    assert sp("overhead", None, "filet", 4) == ("filet", "smash")
+    # Approche : monter en avançant -> phase transition, compétence approche.
+    assert sp("forehand", "approach", "dans_le_court", 2) == ("transition", "approche")
+    # Adversaire au filet (coup précédent) -> passing.
+    assert sp("backhand", None, "repousse", 3, prev_off_def_band="filet")[1] == "passing"
+    # Initiative au fond sans monter -> construction / coup de fond.
+    assert sp("forehand", None, "dans_le_court", 2) == ("construction", "cd_fond")
+    assert sp("backhand", None, "neutre", 2) == ("neutre", "revers_fond")
+    assert sp("backhand_dropshot", None, "neutre", 4)[1] == "amorti"
+
+
+def _palette_shots():
+    """Coups synthétiques : un joueur de filet (Net) et un joueur de fond (Base)."""
+    rows = []
+
+    def add(hitter, pt, shots):
+        for i, (st, pos, band) in enumerate(shots):
+            rows.append(
+                {"match_id": "m1", "Pt": pt, "shot_index": i, "hitter": hitter,
+                 "shot_type": st, "position": pos, "off_def_band": band}
+            )
+
+    # Coups offensifs du serveur aux index PAIRS (>=2) ; index impairs = fillers.
+    for pt in range(1, 6):       # Net : service, approche (idx 2), volée (idx 4)
+        add("Net", pt, [("serve", None, "neutre"),
+                        ("backhand", None, "neutre"),
+                        ("forehand", "approach", "dans_le_court"),
+                        ("backhand", None, "neutre"),
+                        ("volley", "net", "filet")])
+    for pt in range(6, 11):      # Base : longs échanges de fond
+        add("Base", pt, [("serve", None, "neutre"),
+                         ("backhand", None, "neutre"),
+                         ("forehand", None, "neutre"),
+                         ("backhand", None, "neutre"),
+                         ("forehand", None, "neutre")])
+    return pd.DataFrame(rows)
+
+
+def test_palette_profile_net_player_more_volley_and_approach():
+    shots = _palette_shots()
+    net = pp.palette_profile(shots, "Net")
+    base = pp.palette_profile(shots, "Base")
+
+    def skill_share(prof, skill):
+        tot = prof["n"].sum()
+        return prof[prof["skill_type"] == skill]["n"].sum() / tot if tot else 0.0
+
+    # L'attaquant au filet a une part de volée ET d'approche supérieure au fond.
+    assert skill_share(net, "volee") > skill_share(base, "volee")
+    assert skill_share(net, "approche") > skill_share(base, "approche")
+    assert skill_share(base, "volee") == 0.0
+    # Le profil expose bien fréquence par phase (somme des freq d'une phase = 1).
+    one_phase = net[net["game_phase"] == "filet"]
+    assert one_phase["freq"].sum() == pytest.approx(1.0)

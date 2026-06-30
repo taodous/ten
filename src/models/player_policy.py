@@ -113,17 +113,18 @@ def build_shot_table(points: pd.DataFrame, matches: pd.DataFrame) -> pd.DataFram
 
     Returns:
         DataFrame long, colonnes : match_id, Pt, shot_index, hitter, role
-        ("server"/"returner"), shot_type, direction, depth, ending,
-        off_def_band (bande ordinale offensive/défensive, J17), serve_num
-        ("1st"/"2nd", balle du point), serve_side ("deuce"/"ad"), is_tiebreak.
+        ("server"/"returner"), shot_type, direction, depth, position
+        (approach/net/baseline), ending, off_def_band (bande ordinale
+        offensive/défensive, J17), serve_num ("1st"/"2nd", balle du point),
+        serve_side ("deuce"/"ad"), is_tiebreak.
     """
     if len(points) == 0:
         return pd.DataFrame(
             columns=[
                 "match_id", "Pt", "shot_index", "hitter", "role",
                 "server_name", "returner_name", "shot_type",
-                "direction", "depth", "ending", "off_def_band", "serve_num",
-                "serve_side", "is_tiebreak",
+                "direction", "depth", "position", "ending", "off_def_band",
+                "serve_num", "serve_side", "is_tiebreak",
             ]
         )
 
@@ -147,8 +148,8 @@ def build_shot_table(points: pd.DataFrame, matches: pd.DataFrame) -> pd.DataFram
             columns=[
                 "match_id", "Pt", "shot_index", "hitter", "role",
                 "server_name", "returner_name", "shot_type",
-                "direction", "depth", "ending", "off_def_band", "serve_num",
-                "serve_side", "is_tiebreak",
+                "direction", "depth", "position", "ending", "off_def_band",
+                "serve_num", "serve_side", "is_tiebreak",
             ]
         )
     shots = rally.merge(point_ctx, on="row_index", how="left")
@@ -165,8 +166,8 @@ def build_shot_table(points: pd.DataFrame, matches: pd.DataFrame) -> pd.DataFram
         [
             "match_id", "Pt", "shot_index", "hitter", "role",
             "server_name", "returner_name", "shot_type",
-            "direction", "depth", "ending", "off_def_band", "serve_num",
-            "serve_side", "is_tiebreak",
+            "direction", "depth", "position", "ending", "off_def_band",
+            "serve_num", "serve_side", "is_tiebreak",
         ]
     ].reset_index(drop=True)
 
@@ -592,3 +593,154 @@ def evaluate_player_policy(
         "logloss_player": ll_pl,
         "gain": (ll_pop - ll_pl) if (ll_pop == ll_pop and ll_pl == ll_pl) else float("nan"),
     }
+
+
+# --------------------------------------------------------------------------
+# J18 — Taxonomie de palette tennistique (ADR-004 §2)
+# --------------------------------------------------------------------------
+#
+# Au-delà du couple CD/revers de fond, on catégorise chaque coup selon DEUX axes :
+#   - game_phase  : où en est le point (service, retour, défense, neutre,
+#                   construction/agression, transition/approche, filet) ;
+#   - skill_type  : quelle compétence est sollicitée (service, retour, CD de fond,
+#                   revers de fond, slice, volée, smash, amorti, lob, approche,
+#                   passing).
+# Reconstruit depuis le type de coup MCP, le marqueur de position, la bande
+# offensive/défensive (J17) et le contexte de séquence (coup reçu précédent).
+
+GAME_PHASES = (
+    "service", "retour", "defense", "neutre", "construction", "transition", "filet",
+)
+SKILL_TYPES = (
+    "service", "retour", "cd_fond", "revers_fond", "slice", "volee", "smash",
+    "amorti", "lob", "approche", "passing", "autre",
+)
+
+# Familles de types de coups MCP (cf. encoder.SHOT_TYPES).
+_VOLLEY_TYPES = {
+    "volley", "backhand_volley", "forehand_halfvolley", "backhand_halfvolley",
+    "forehand_swinging_volley", "backhand_swinging_volley",
+}
+_SMASH_TYPES = {"overhead", "backhand_overhead"}
+_LOB_TYPES = {"lob", "backhand_lob"}
+_DROP_TYPES = {"forehand_dropshot", "backhand_dropshot"}
+_SLICE_TYPES = {"forehand_slice", "backhand_slice"}
+
+
+def _game_phase(off_def_band: str, position: str | None, shot_index: int) -> str:
+    """Phase de jeu d'un coup depuis sa bande off/déf et sa position."""
+    if shot_index == 0:
+        return "service"
+    if shot_index == 1:
+        return "retour"
+    if off_def_band == "filet":
+        return "filet"
+    if off_def_band == "dans_le_court":
+        # Monter (approche) = transition ; sinon prise d'initiative au fond.
+        return "transition" if position == "approach" else "construction"
+    if off_def_band == "repousse":
+        return "defense"
+    return "neutre"
+
+
+def _skill_type(
+    shot_type: str, position: str | None, shot_index: int, prev_off_def_band: str | None
+) -> str:
+    """Compétence sollicitée par un coup depuis son type et son contexte."""
+    if shot_index == 0:
+        return "service"
+    if shot_index == 1:
+        return "retour"
+    if shot_type in _VOLLEY_TYPES:
+        return "volee"
+    if shot_type in _SMASH_TYPES:
+        return "smash"
+    if shot_type in _LOB_TYPES:
+        return "lob"
+    if shot_type in _DROP_TYPES:
+        return "amorti"
+    if shot_type in _SLICE_TYPES:
+        return "slice"
+    if shot_type in ("forehand", "backhand"):
+        if position == "approach":
+            return "approche"
+        if prev_off_def_band == "filet":      # adversaire monté -> coup de passing
+            return "passing"
+        return "cd_fond" if shot_type == "forehand" else "revers_fond"
+    return "autre"
+
+
+def shot_palette(
+    shot_type: str,
+    position: str | None,
+    off_def_band: str,
+    shot_index: int,
+    prev_off_def_band: str | None = None,
+) -> tuple[str, str]:
+    """Classe un coup en (phase de jeu, type de compétence) — ADR-004 §2 (J18).
+
+    Args:
+        shot_type: type de coup décodé (`encoder.SHOT_TYPES`).
+        position: marqueur de position (approach/net/baseline ou None).
+        off_def_band: bande offensive/défensive du coup (J17).
+        shot_index: index du coup dans le point (0 = service).
+        prev_off_def_band: bande du coup PRÉCÉDENT (adverse), pour détecter le
+            passing (adversaire au filet).
+
+    Returns:
+        Tuple (game_phase, skill_type).
+    """
+    return (
+        _game_phase(off_def_band, position, shot_index),
+        _skill_type(shot_type, position, shot_index, prev_off_def_band),
+    )
+
+
+_PALETTE_COLS = ["shot_type", "position", "off_def_band", "shot_index"]
+
+
+def add_palette(shots: pd.DataFrame) -> pd.DataFrame:
+    """Ajoute les colonnes `game_phase` et `skill_type` à une table de coups (J18).
+
+    Args:
+        shots: table de coups (`build_shot_table`) avec au moins `match_id`, `Pt`,
+            `shot_index`, `shot_type`, `position`, `off_def_band`.
+
+    Returns:
+        Copie triée de `shots` enrichie de `game_phase` et `skill_type`.
+    """
+    if len(shots) == 0:
+        return shots.assign(game_phase=pd.Series(dtype=object), skill_type=pd.Series(dtype=object))
+    df = shots.sort_values(["match_id", "Pt", "shot_index"]).copy()
+    # Bande du coup précédent DANS LE MÊME POINT (coup adverse) -> détection passing.
+    df["prev_off_def_band"] = df.groupby(["match_id", "Pt"])["off_def_band"].shift(1)
+    palette = [
+        shot_palette(st, pos, band, idx, prev)
+        for st, pos, band, idx, prev in zip(
+            df["shot_type"], df["position"], df["off_def_band"],
+            df["shot_index"], df["prev_off_def_band"],
+        )
+    ]
+    df["game_phase"] = [p for p, _ in palette]
+    df["skill_type"] = [s for _, s in palette]
+    return df.drop(columns="prev_off_def_band")
+
+
+def palette_profile(
+    shots: pd.DataFrame, player: str | None = None, min_samples: int = 1
+) -> pd.DataFrame:
+    """Profil de palette d'un joueur : fréquence de chaque compétence par phase (J18).
+
+    Args:
+        shots: table de coups (`build_shot_table`).
+        player: joueur à profiler ; tous les frappeurs si None.
+        min_samples: effectif minimal d'une phase pour la conserver.
+
+    Returns:
+        DataFrame : game_phase, skill_type, n, n_group (coups de la phase), freq
+        (part de la compétence dans la phase).
+    """
+    pal = add_palette(shots)
+    if player is not None:
+        pal = pal[pal["hitter"] == player]
+    return _frequency_table(pal, ["game_phase"], "skill_type", min_samples)
