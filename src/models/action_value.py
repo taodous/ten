@@ -79,16 +79,56 @@ def serve_value_events(shots_out: pd.DataFrame) -> pd.DataFrame:
     ].dropna(subset=[TARGET]).copy()
 
 
-def rally_value_events(shots_out: pd.DataFrame) -> pd.DataFrame:
-    """Décisions d'échange (coups de fond) avec issue, pour V(direction | type)."""
-    r = shots_out[
-        (shots_out["shot_index"] >= 2)
-        & shots_out["shot_type"].isin(["forehand", "backhand"])
-        & shots_out["direction"].isin(pp.RALLY_DIR_VOCAB)
-    ]
-    return r[["match_id", "Pt", "hitter", "shot_type", "direction", TARGET]].dropna(
-        subset=[TARGET]
-    ).copy()
+# Contexte d'échange ENRICHI (J19, ADR-004 §4). On NE crée PAS de nouvel
+# estimateur : ces colonnes sont passées en `context_cols` à `ActionValueModel`.
+# La « zone d'origine » fine exige du tracking (ADR-002) ; on l'approxime par
+# l'aile (`shot_type`, CD/revers = côté du corps) croisée à la bande off/déf
+# (`off_def_band`, profondeur/position de contact). `game_phase` = phase du point
+# (J18) ; `importance` = pression du point (binaire haute/basse).
+RALLY_CONTEXT = ["shot_type", "off_def_band", "game_phase", "importance"]
+_RALLY_EVENT_COLS = ["match_id", "Pt", "hitter"] + RALLY_CONTEXT + ["direction", TARGET]
+
+
+def rally_value_events(
+    shots_out: pd.DataFrame, points: pd.DataFrame | None = None
+) -> pd.DataFrame:
+    """Décisions d'échange avec issue et CONTEXTE ENRICHI, pour V(direction | contexte).
+
+    Conditionne V(a|s) sur (origine via shot_type × off_def_band, phase de jeu,
+    importance) — ADR-004 §4. L'estimateur reste `ActionValueModel` générique :
+    on lui passera `context_cols=RALLY_CONTEXT`. L'anti-fuite (CV par match) est
+    inchangée — ces colonnes ne contiennent pas l'issue.
+
+    Args:
+        shots_out: table de coups avec issue (`attach_outcome`), incluant
+            `off_def_band` (J17) et `position` (pour `add_palette`).
+        points: points point-par-point (pour l'importance/pression) ; si None,
+            l'importance vaut "low" partout.
+
+    Returns:
+        DataFrame : match_id, Pt, hitter, RALLY_CONTEXT, direction, striker_won.
+    """
+    pal = pp.add_palette(shots_out)        # ajoute game_phase (J18)
+    r = pal[
+        (pal["shot_index"] >= 2)
+        & pal["shot_type"].isin(["forehand", "backhand"])
+        & pal["direction"].isin(pp.RALLY_DIR_VOCAB)
+    ].copy()
+    if len(r) == 0:
+        return pd.DataFrame(columns=_RALLY_EVENT_COLS)
+
+    if points is not None:
+        # Import différé : shot_quality importe action_value (cycle au load sinon).
+        from src.models import shot_quality
+
+        pr = shot_quality.point_pressure(points)
+        pr = pr.assign(match_id=points["match_id"].to_numpy(), Pt=points["Pt"].to_numpy())
+        r = r.merge(pr[["match_id", "Pt", "high_pressure"]], on=["match_id", "Pt"], how="left")
+        r["importance"] = np.where(r["high_pressure"].fillna(False), "high", "low")
+    else:
+        r["importance"] = "low"
+
+    return r[_RALLY_EVENT_COLS].dropna(subset=[TARGET]).copy()
 
 
 def _as_tuple(key) -> tuple:

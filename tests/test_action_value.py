@@ -105,8 +105,8 @@ def test_cross_val_empty():
 
 # --- extraction des décisions de valeur ------------------------------------
 
-def test_serve_and_rally_value_events_filtering():
-    shots = pd.DataFrame(
+def _toy_shots_out():
+    return pd.DataFrame(
         {
             "match_id": ["m"] * 3,
             "Pt": [1, 1, 1],
@@ -115,13 +115,68 @@ def test_serve_and_rally_value_events_filtering():
             "hitter": ["A", "B", "A"],
             "shot_type": ["serve", "forehand", "backhand"],
             "direction": ["wide", "fh_side", "bh_side"],
+            "position": [None, None, None],
+            "off_def_band": ["neutre", "neutre", "neutre"],
             "serve_side": ["deuce", "deuce", "deuce"],
             "serve_num": ["1st", "1st", "1st"],
             "striker_won": [1.0, 0.0, 1.0],
         }
     )
+
+
+def test_serve_and_rally_value_events_filtering():
+    shots = _toy_shots_out()
     serve = av.serve_value_events(shots)
     rally = av.rally_value_events(shots)
     assert list(serve["direction"]) == ["wide"]              # uniquement le service
     assert list(rally["shot_type"]) == ["backhand"]          # uniquement l'échange (index>=2)
     assert "striker_won" in serve.columns and "striker_won" in rally.columns
+    # J19 : contexte enrichi présent ; importance "low" sans points.
+    for col in av.RALLY_CONTEXT:
+        assert col in rally.columns
+    assert set(rally["importance"]) <= {"low"}
+
+
+def test_rally_value_events_importance_from_points():
+    shots = _toy_shots_out()
+    # Point en break point (retourneur à 40-30 du point de vue serveur) -> high.
+    points = pd.DataFrame(
+        {"match_id": ["m"], "Pt": [1], "Svr": [1], "PtWinner": [1],
+         "Set1": [0], "Set2": [0], "Gm1": [0], "Gm2": [0],
+         "Pts": ["30-40"], "TbSet": [0]}
+    )
+    rally = av.rally_value_events(shots, points)
+    assert set(rally["importance"]) <= {"low", "high"}
+    assert rally["importance"].iloc[0] == "high"
+
+
+def test_enriched_rally_value_oos_calibrated_and_leakage_free():
+    # Issue INDÉPENDANTE du contexte enrichi et de l'action -> V_oos doit être
+    # calibrée (moyenne ~ taux de base) et NON corrélée à l'issue (pas de fuite).
+    rng = np.random.RandomState(0)
+    bands = ["neutre", "repousse", "dans_le_court"]
+    phases = ["neutre", "construction", "defense"]
+    rows = []
+    for m in range(40):
+        for _ in range(30):
+            rows.append(
+                {
+                    "match_id": f"m{m}",
+                    "shot_type": rng.choice(["forehand", "backhand"]),
+                    "off_def_band": rng.choice(bands),
+                    "game_phase": rng.choice(phases),
+                    "importance": rng.choice(["low", "high"]),
+                    "direction": rng.choice(pp.RALLY_DIR_VOCAB),
+                    "striker_won": float(rng.rand() < 0.5),
+                }
+            )
+    ev = pd.DataFrame(rows)
+    oos = av.cross_val_values(
+        ev, av.RALLY_CONTEXT, "direction", pp.RALLY_DIR_VOCAB,
+        alpha=20.0, beta=50.0, n_folds=5,
+    )
+    assert not np.isnan(oos).any()
+    assert np.nanmin(oos) >= 0.0 and np.nanmax(oos) <= 1.0
+    y = ev["striker_won"].to_numpy()
+    assert abs(np.nanmean(oos) - y.mean()) < 0.03          # calibration
+    assert abs(np.corrcoef(oos, y)[0, 1]) < 0.1            # pas de fuite
