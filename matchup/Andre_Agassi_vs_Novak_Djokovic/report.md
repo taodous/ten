@@ -10,24 +10,46 @@ _Basé sur 14860 services et 16118 retours observés._
 - **deuce / 2nd** : extérieur 45%, corps 34%, au T 21%, inconnu 0% (n=2688) — prévisibilité variée.
 - **ad / 2nd** : au T 37%, corps 32%, extérieur 32% (n=2583) — prévisibilité variée.
 
-## Retour — force par direction de service subie
-- **corps** : 49% de points gagnés en retour (n=3745).
-- **au T** : 37% de points gagnés en retour (n=5315).
-- **extérieur** : 37% de points gagnés en retour (n=6509).
+## Retour — force par type de service et direction subie
+- **1er service** : corps 41% (n=1176), au T 31% (n=3824), extérieur 30% (n=4554) de points gagnés en retour.
+- **2e service** : extérieur 54% (n=1955), au T 54% (n=1491), corps 53% (n=2569) de points gagnés en retour.
+
+## Style — axe offensif/défensif et palette
+- Position de contact en échange : neutre 75%, repoussé 10%, dans le court 9%, au filet 6%.
+- En phase filet : volée dominant (56%, n=3087).
+- En phase transition (approche) : coup d'approche dominant (85%, n=2339).
+- En phase construction : coup droit dominant (47%, n=2301).
+- En phase défense : coup droit dominant (45%, n=5282).
 
 ## Pression — décision vs exécution
 - En situation normale, SQ moyen +0.0102 ; sous pression -0.0037 (n=1987).
 - Coût décisionnel 0.0148 -> 0.0135 ; exécution (VACC) +0.0250 -> +0.0098.
 
-# Bloc 2 — Zones d'exploitation (Andre Agassi en retour)
-_Services fréquents de l'adversaire que le joueur préparé punit le mieux._
+# Bloc 2 — Zones d'exploitation (Andre Agassi contre Novak Djokovic)
+_Situations fréquentes de l'adversaire que le joueur préparé exploite le mieux._
 
-- Quand **Novak Djokovic** sert **corps** en **deuce/2nd** (34%, n=918), **Andre Agassi** le retourne efficacement **50%** (vs 39% en moyenne, +10.9 pts, n=1392).
-- Quand **Novak Djokovic** sert **corps** en **ad/2nd** (32%, n=822), **Andre Agassi** le retourne efficacement **50%** (vs 39% en moyenne, +10.9 pts, n=1392).
+## Au service de l'adversaire
+- Quand **Novak Djokovic** sert **extérieur** en **deuce/1st** (47%, n=2413), **Andre Agassi** le retourne efficacement **30%** (sa moyenne dans ce contexte : 28% ; avantage net +2.3 pts vs un retourneur moyen, n=906).
+- Quand **Novak Djokovic** sert **corps** en **ad/2nd** (32%, n=822), **Andre Agassi** le retourne efficacement **56%** (sa moyenne dans ce contexte : 53% ; avantage net +3.2 pts vs un retourneur moyen, n=406).
+- Quand **Novak Djokovic** sert **au T** en **ad/2nd** (37%, n=947), **Andre Agassi** le retourne efficacement **55%** (sa moyenne dans ce contexte : 53% ; avantage net +1.7 pts vs un retourneur moyen, n=271).
 
-# Bloc 3 — Risques à gérer (Andre Agassi au service et sous pression)
-_Services fréquents du joueur préparé que l'adversaire punit, et fragilité sous pression._
+## En échange
+- En échange, quand **Novak Djokovic** joue **côté revers** depuis une position **repoussé** (n=1766), **Andre Agassi** neutralise **63%** (vs 62% en moyenne, avantage net +2.6 pts, contexte: échange depuis repoussé, n=279).
+- En échange, quand **Novak Djokovic** joue **côté revers** depuis une position **neutre** (n=14366), **Andre Agassi** neutralise **58%** (vs 59% en moyenne, avantage net +0.9 pts, contexte: échange depuis neutre, n=4514).
+- En échange, quand **Novak Djokovic** joue **au centre** depuis une position **dans le court** (n=361), **Andre Agassi** neutralise **57%** (vs 48% en moyenne, avantage net +2.1 pts, contexte: échange depuis dans le court, n=72).
 
-- Quand **Andre Agassi** sert **corps** en **deuce/2nd** (32%, n=400), **Novak Djokovic** le punit **49%** (vs 40% en moyenne, +9.4 pts, n=3745).
+# Bloc 3 — Risques à gérer (Andre Agassi)
+_Situations fréquentes du joueur préparé que l'adversaire exploite, et fragilité sous pression._
 
+## Au service
+- Quand **Andre Agassi** sert **extérieur** en **deuce/2nd** (25%, n=318), **Novak Djokovic** le punit **54%** (sa moyenne dans ce contexte : 54% ; avantage net +1.7 pts vs un retourneur moyen, n=606).
+- Quand **Andre Agassi** sert **extérieur** en **ad/2nd** (70%, n=796), **Novak Djokovic** le punit **54%** (sa moyenne dans ce contexte : 54% ; avantage net +0.6 pts vs un retourneur moyen, n=1349).
+- Quand **Andre Agassi** sert **au T** en **deuce/1st** (36%, n=782), **Novak Djokovic** le punit **29%** (sa moyenne dans ce contexte : 31% ; avantage net +0.9 pts vs un retourneur moyen, n=1885).
+
+## En échange
+- En échange, quand **Andre Agassi** joue **côté revers** depuis une position **repoussé** (n=392), **Novak Djokovic** neutralise **59%** (vs 59% en moyenne, avantage net +2.1 pts, contexte: échange depuis repoussé, n=1820).
+- En échange, quand **Andre Agassi** joue **côté coup droit** depuis une position **dans le court** (n=194), **Novak Djokovic** neutralise **49%** (vs 52% en moyenne, avantage net +0.6 pts, contexte: échange depuis dans le court, n=657).
+- En échange, quand **Andre Agassi** joue **côté coup droit** depuis une position **neutre** (n=4465), **Novak Djokovic** neutralise **54%** (vs 56% en moyenne, avantage net +0.1 pts, contexte: échange depuis neutre, n=11450).
+
+## Sous pression
 - **Andre Agassi** tient sous pression (SQ -0.0105 -> -0.0006, n=1309).

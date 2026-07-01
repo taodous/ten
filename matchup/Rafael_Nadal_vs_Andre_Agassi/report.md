@@ -10,25 +10,46 @@ _Basé sur 6567 services et 7143 retours observés._
 - **deuce / 2nd** : au T 43%, corps 32%, extérieur 25% (n=1257) — prévisibilité variée.
 - **ad / 2nd** : extérieur 70%, au T 19%, corps 11% (n=1141) — prévisibilité modérée.
 
-## Retour — force par direction de service subie
-- **corps** : 50% de points gagnés en retour (n=1392).
-- **extérieur** : 37% de points gagnés en retour (n=2891).
-- **au T** : 35% de points gagnés en retour (n=2463).
+## Retour — force par type de service et direction subie
+- **1er service** : corps 40% (n=437), extérieur 29% (n=1758), au T 26% (n=1643) de points gagnés en retour.
+- **2e service** : corps 54% (n=955), au T 51% (n=820), extérieur 50% (n=1133) de points gagnés en retour.
+
+## Style — axe offensif/défensif et palette
+- Position de contact en échange : neutre 79%, dans le court 8%, repoussé 7%, au filet 5%.
+- En phase filet : volée dominant (64%, n=957).
+- En phase transition (approche) : coup d'approche dominant (95%, n=908).
+- En phase construction : revers dominant (52%, n=579).
+- En phase défense : coup droit dominant (40%, n=1151).
 
 ## Pression — décision vs exécution
 - En situation normale, SQ moyen -0.0105 ; sous pression -0.0006 (n=1309).
 - Coût décisionnel 0.0136 -> 0.0094 ; exécution (VACC) +0.0031 -> +0.0088.
 
-# Bloc 2 — Zones d'exploitation (Rafael Nadal en retour)
-_Services fréquents de l'adversaire que le joueur préparé punit le mieux._
+# Bloc 2 — Zones d'exploitation (Rafael Nadal contre Andre Agassi)
+_Situations fréquentes de l'adversaire que le joueur préparé exploite le mieux._
 
-- Quand **Andre Agassi** sert **corps** en **deuce/2nd** (32%, n=400), **Rafael Nadal** le retourne efficacement **49%** (vs 40% en moyenne, +8.6 pts, n=2107).
+## Au service de l'adversaire
+- Quand **Andre Agassi** sert **corps** en **deuce/2nd** (32%, n=400), **Rafael Nadal** le retourne efficacement **57%** (sa moyenne dans ce contexte : 52% ; avantage net +4.0 pts vs un retourneur moyen, n=529).
+- Quand **Andre Agassi** sert **extérieur** en **deuce/1st** (54%, n=1151), **Rafael Nadal** le retourne efficacement **33%** (sa moyenne dans ce contexte : 31% ; avantage net +2.2 pts vs un retourneur moyen, n=1997).
+- Quand **Andre Agassi** sert **au T** en **deuce/2nd** (43%, n=539), **Rafael Nadal** le retourne efficacement **55%** (sa moyenne dans ce contexte : 52% ; avantage net +2.3 pts vs un retourneur moyen, n=256).
 
-# Bloc 3 — Risques à gérer (Rafael Nadal au service et sous pression)
-_Services fréquents du joueur préparé que l'adversaire punit, et fragilité sous pression._
+## En échange
+- En échange, quand **Andre Agassi** joue **côté coup droit** depuis une position **repoussé** (n=196), **Rafael Nadal** neutralise **57%** (vs 58% en moyenne, avantage net +1.4 pts, contexte: échange depuis repoussé, n=898).
+- En échange, quand **Andre Agassi** joue **au centre** depuis une position **repoussé** (n=228), **Rafael Nadal** neutralise **62%** (vs 58% en moyenne, avantage net +0.7 pts, contexte: échange depuis repoussé, n=684).
+- En échange, quand **Andre Agassi** joue **côté coup droit** depuis une position **dans le court** (n=194), **Rafael Nadal** neutralise **47%** (vs 49% en moyenne, avantage net +0.5 pts, contexte: échange depuis dans le court, n=804).
 
-- Quand **Rafael Nadal** sert **corps** en **deuce/2nd** (44%, n=842), **Andre Agassi** le punit **50%** (vs 39% en moyenne, +10.9 pts, n=1392).
-- Quand **Rafael Nadal** sert **corps** en **ad/2nd** (43%, n=695), **Andre Agassi** le punit **50%** (vs 39% en moyenne, +10.9 pts, n=1392).
-- Quand **Rafael Nadal** sert **corps** en **deuce/1st** (22%, n=822), **Andre Agassi** le punit **50%** (vs 39% en moyenne, +10.9 pts, n=1392).
+# Bloc 3 — Risques à gérer (Rafael Nadal)
+_Situations fréquentes du joueur préparé que l'adversaire exploite, et fragilité sous pression._
 
+## Au service
+- Quand **Rafael Nadal** sert **corps** en **ad/2nd** (43%, n=695), **Andre Agassi** le punit **56%** (sa moyenne dans ce contexte : 53% ; avantage net +3.2 pts vs un retourneur moyen, n=406).
+- Quand **Rafael Nadal** sert **extérieur** en **deuce/1st** (29%, n=1094), **Andre Agassi** le punit **30%** (sa moyenne dans ce contexte : 28% ; avantage net +2.3 pts vs un retourneur moyen, n=906).
+- Quand **Rafael Nadal** sert **corps** en **ad/1st** (20%, n=708), **Andre Agassi** le punit **42%** (sa moyenne dans ce contexte : 30% ; avantage net +3.2 pts vs un retourneur moyen, n=220).
+
+## En échange
+- En échange, quand **Rafael Nadal** joue **côté revers** depuis une position **repoussé** (n=1143), **Andre Agassi** neutralise **63%** (vs 62% en moyenne, avantage net +2.6 pts, contexte: échange depuis repoussé, n=279).
+- En échange, quand **Rafael Nadal** joue **côté revers** depuis une position **neutre** (n=11428), **Andre Agassi** neutralise **58%** (vs 59% en moyenne, avantage net +0.9 pts, contexte: échange depuis neutre, n=4514).
+- En échange, quand **Rafael Nadal** joue **au centre** depuis une position **neutre** (n=6036), **Andre Agassi** neutralise **64%** (vs 59% en moyenne, avantage net +0.4 pts, contexte: échange depuis neutre, n=2647).
+
+## Sous pression
 - **Rafael Nadal** tient sous pression (SQ -0.0118 -> +0.0205, n=1865).
