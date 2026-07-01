@@ -43,7 +43,12 @@ def parse_args(argv=None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Génération en lot des rapports de matchup.")
     p.add_argument("--sample", type=int, default=2500, help="nombre de matchs (défaut 2500).")
     p.add_argument("--full", action="store_true", help="tout le jeu de données (lent).")
-    p.add_argument("--min-serves", type=int, default=600, help="volume minimal de services (défaut 600).")
+    p.add_argument("--min-serves", type=int, default=150,
+                   help="volume minimal de services pour construire un modèle (défaut 150).")
+    p.add_argument("--players", type=str, default=None,
+                   help="liste explicite de joueurs (noms canoniques séparés par des virgules).")
+    p.add_argument("--all-players", action="store_true",
+                   help="traiter TOUS les joueurs au-dessus du seuil (au lieu des dossiers existants).")
     p.add_argument("--top-n", type=int, default=3, help="situations par bloc (défaut 3).")
     return p.parse_args(argv)
 
@@ -67,8 +72,40 @@ def build_environment(args: argparse.Namespace):
     print("Construction des références de population (1-3 min)...")
     refs = pm.build_references(sample, matches)
     vol = refs.serve_decisions["hitter"].value_counts()
-    players = [name for name, n in vol.items() if n >= args.min_serves]
+
+    target = _target_players(args)
+    if target:
+        # Liste curée (ex. joueurs déjà présents dans matchup/) : on garde ceux qui
+        # ont assez de données dans l'échantillon pour un modèle exploitable.
+        players = [p for p in target if int(vol.get(p, 0)) >= args.min_serves]
+        missing = [p for p in target if p not in players]
+        if missing:
+            print(f"  (ignorés, volume insuffisant dans l'échantillon : {', '.join(missing)})")
+    else:
+        players = [name for name, n in vol.items() if n >= args.min_serves]
     return refs, sample, matches, players
+
+
+def _existing_matchup_players() -> list[str]:
+    """Joueurs déjà présents dans matchup/ (dé-sluggés depuis les dossiers X_vs_Y)."""
+    names: set[str] = set()
+    if not os.path.isdir(OUT_DIR):
+        return []
+    for entry in os.listdir(OUT_DIR):
+        path = os.path.join(OUT_DIR, entry)
+        if os.path.isdir(path) and "_vs_" in entry:
+            for side in entry.split("_vs_"):
+                names.add(side.replace("_", " "))
+    return sorted(names)
+
+
+def _target_players(args: argparse.Namespace) -> list[str]:
+    """Ensemble de joueurs à traiter : `--players` explicite, sinon dossiers existants."""
+    if getattr(args, "players", None):
+        return [p.strip() for p in args.players.split(",") if p.strip()]
+    if not getattr(args, "all_players", False):
+        return _existing_matchup_players()
+    return []
 
 
 def player_stats_row(model: pm.PlayerModel) -> dict:
