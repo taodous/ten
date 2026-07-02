@@ -7,6 +7,7 @@ monotonie, la cohérence V/I, et la cascade de score `_advance`.
 import math
 
 import pandas as pd
+import pytest
 
 from src.data import score_parser as sp
 from src.models import markov as mk
@@ -118,6 +119,30 @@ def test_break_point_more_important_than_routine_point():
     routine = mk.compute_I(_state("15-0", svr=1, gm1=2, gm2=2), ps, pr)
     break_pt = mk.compute_I(_state("30-40", svr=1, gm1=5, gm2=4, set2=1), ps, pr)
     assert break_pt > 3 * routine
+
+
+# --- point_importance : I(s) situationnel du pipeline (J32) -----------------
+
+def test_point_importance_nonnegative():
+    st = _state("30-40", svr=1, gm1=5, gm2=4, set2=1)
+    assert mk.point_importance(st) >= 0
+
+
+def test_point_importance_symmetric_server_returner():
+    # Même situation physique (serveur mené 30-40, break point, un set partout en jeux),
+    # vue une fois côté P1 serveur puis côté P2 serveur : I(s) doit être identique
+    # (I(s) est une propriété du score, évaluée dans un modèle neutre symétrique).
+    as_p1 = _state("30-40", svr=1, gm1=5, gm2=4, set2=1)   # P1 sert, mené
+    as_p2 = _state("40-30", svr=2, gm1=4, gm2=5, set1=1)   # P2 sert, même score relatif
+    assert as_p1["srv_pts"] == as_p2["srv_pts"] == 2
+    assert as_p1["ret_pts"] == as_p2["ret_pts"] == 3
+    assert mk.point_importance(as_p1) == pytest.approx(mk.point_importance(as_p2))
+
+
+def test_point_importance_break_point_above_routine():
+    routine = mk.point_importance(_state("15-0", svr=1, gm1=2, gm2=2))
+    break_pt = mk.point_importance(_state("30-40", svr=1, gm1=5, gm2=4, set2=1))
+    assert break_pt > routine
 
 
 # --- _advance (cascade de score) -------------------------------------------

@@ -179,6 +179,15 @@ globale** (séquences d'échange conditionnées au contexte, ADR-003/004/005).
 - [x] Bloc 1 Style (off/déf + palette) ; Blocs 2/3 « En échange » sourcés.
 - [x] `palette_chart` + `rally_impact_chart` ; démo bout-en-bout réelle. ✅ *(141 tests)*
 
+### J32 — Branchement de I(s) dans le pipeline (`importance.py`, `shot_quality.py`) ✅
+- [x] `importance.py` implémenté (fin des `NotImplementedError`) : `compute_point_importance`
+      (délègue à `markov.point_importance`), `tag_pressure_points` (+ `is_high_importance`
+      = 75e percentile empirique), `pressure_effect` (Shot_IQ/VACC/SQ par tercile). *(ADR-006)*
+- [x] `shot_quality.point_pressure` ajoute `point_importance` **en plus** des drapeaux
+      discrets (non-régression `break_point`/`is_tiebreak`/`high_pressure`).
+- [x] Symétrie serveur/retourneur + cohérence (I(s) > sur break points) testées ;
+      `point_importance` vérifié sur match réel. ✅ *(153 tests)*
+
 ---
 
 ## Backlog (au-delà des Phases 1-3)
@@ -253,3 +262,7 @@ _(Les jalons cochés sont datés ici au fil de l'eau.)_
   plancher. Validé Federer vs Nadal (sourcé, zéro doublon). 138 tests verts.
 - 2026-06-30 — **J24 complété — Phase 3 COMPLÈTE** : rapport + visualisations enrichis
   (échange, off/déf, palette). Démo réelle Federer vs Nadal. 141 tests verts.
+- 2026-07-02 — **J32 complété** : branchement de I(s) dans le pipeline (`importance.py`
+  implémenté, `point_pressure` enrichi de `point_importance`). Seuil `is_high_importance`
+  empirique (75e percentile), terciles Shot_IQ/VACC/SQ, source unique `markov.point_importance`
+  (ADR-006). Symétrie + cohérence testées, vérifié sur match réel. 153 tests verts.

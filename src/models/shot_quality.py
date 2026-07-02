@@ -32,7 +32,7 @@ import numpy as np
 import pandas as pd
 
 from src.data import encoder, score_parser
-from src.models import action_value, markov
+from src.models import action_value, importance, markov
 
 # Facteur d'actualisation pour la somme pondérée de Point Quality.
 GAMMA = 0.95
@@ -496,7 +496,10 @@ def point_pressure(points: pd.DataFrame) -> pd.DataFrame:
 
     Returns:
         DataFrame aligné sur `points` : `break_point`, `is_tiebreak`,
-        `high_pressure` (= break point ou tie-break), booléens.
+        `high_pressure` (= break point ou tie-break), booléens, ET
+        `point_importance` (I(s) continu, via `importance`/`markov`, J32).
+        Les colonnes discrètes sont inchangées : `point_importance` s'ajoute
+        en PLUS, il ne les remplace pas.
     """
     states = score_parser.encode_states(points)
     srv = pd.to_numeric(states["srv_pts"], errors="coerce")
@@ -504,11 +507,14 @@ def point_pressure(points: pd.DataFrame) -> pd.DataFrame:
     tb = states["is_tiebreak"].astype(bool)
     # Break point : retourneur à un point du jeu (Ad-Out, ou 40 contre < 40).
     bp = (~tb) & ((ret == 4) | ((ret == 3) & (srv < 3)))
+    # Importance continue I(s), en complément des drapeaux discrets (ADR-006).
+    imp = importance.compute_point_importance(states)
     return pd.DataFrame(
         {
             "break_point": bp.to_numpy(),
             "is_tiebreak": tb.to_numpy(),
             "high_pressure": (bp | tb).to_numpy(),
+            "point_importance": imp.to_numpy(),
         },
         index=points.index,
     )

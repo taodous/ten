@@ -274,3 +274,28 @@ def test_point_pressure_flags():
     assert list(pr["break_point"]) == [True, False, False, True]
     assert list(pr["is_tiebreak"]) == [False, False, True, False]
     assert list(pr["high_pressure"]) == [True, False, True, True]
+
+
+def test_point_pressure_adds_importance_column():
+    # J32 : point_importance s'ajoute EN PLUS ; les colonnes discrètes sont inchangées.
+    points = pd.DataFrame(
+        {
+            "Set1": [0, 0, 0, 0],
+            "Set2": [0, 0, 1, 0],
+            "Gm1": [3, 3, 6, 5],
+            "Gm2": [4, 1, 6, 4],
+            "Pts": ["30-40", "30-15", "5-3", "40-AD"],
+            "Svr": [1, 1, 1, 1],
+            "TbSet": [0, 0, 1, 0],
+        }
+    )
+    pr = sq.point_pressure(points)
+    assert "point_importance" in pr.columns
+    assert (pr["point_importance"] >= 0).all()
+    # Non-régression : les drapeaux discrets restent identiques à avant l'ajout.
+    assert list(pr["break_point"]) == [True, False, False, True]
+    assert list(pr["is_tiebreak"]) == [False, False, True, False]
+    assert list(pr["high_pressure"]) == [True, False, True, True]
+    # Cohérence : I(s) moyen plus fort sous haute pression qu'en point banal.
+    assert pr.loc[pr["high_pressure"], "point_importance"].mean() > \
+        pr.loc[~pr["high_pressure"], "point_importance"].mean()

@@ -165,3 +165,15 @@ d'échange sourcées (n 379-5872), zéro doublon, zéro sous-plancher affiché. 
 palette par phase), Blocs 2/3 section « En échange » (assertions rally sourcées, floor
 appliqué). Viz : `palette_chart` (compétence×phase) + `rally_impact_chart`. Démo réelle
 Federer vs Nadal rendue de bout en bout (rapport 3 blocs enrichis + 6 figures). 141 tests.
+
+**J32 — Branchement de I(s) dans le pipeline** ✅ (`importance.py`, `shot_quality.py`)
+`importance.py` n'est plus un skeleton : `compute_point_importance` évalue I(s) par point
+en délégant à `markov.point_importance` (source unique du solveur, pas de duplication) ;
+`tag_pressure_points` ajoute `point_importance` (continu) + `is_high_importance` (au-dessus
+du 75e percentile empirique, pas un seuil arbitraire) ; `pressure_effect` compare
+Shot_IQ/VACC/SQ par tercile d'importance. `shot_quality.point_pressure` expose désormais
+`point_importance` **en plus** des drapeaux discrets (`break_point`/`is_tiebreak`/
+`high_pressure` inchangés). ADR-006 (I(s) continu + catégories cohabitent). Tests :
+symétrie serveur/retourneur de I(s), cohérence (I(s) plus fort sur break points),
+non-régression des drapeaux ; vérifié sur match réel (Davydenko vs Del Potro 2009,
+I(s) 0.005-0.14, moyenne plus haute sous pression). 153 tests.

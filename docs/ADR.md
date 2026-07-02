@@ -136,3 +136,36 @@ cellules dupliquées (J16).
 **Justification.** Préserve les patterns rares (via repli) tout en garantissant qu'aucune
 assertion affichée ne repose sur un échantillon trop faible — exigence déjà flaggée
 (« robustness thresholds à définir avant génération de rapport »).
+
+## ADR-006 — I(s) continu et catégories de pression discrètes cohabitent (juillet 2026)
+
+**Statut** : ACCEPTÉE. Formalise le branchement de l'importance dans le pipeline (J32).
+
+**Contexte.** La pression était jusqu'ici exposée par des drapeaux binaires lisibles
+par un coach (`break_point`, `is_tiebreak`, `high_pressure` — `shot_quality.point_pressure`).
+En parallèle, le modèle de Markov fournit `I(s)` (`markov.point_importance`), une mesure
+**continue** de l'enjeu qui ordonne finement TOUS les points. Deux questions se posaient :
+faut-il remplacer les drapeaux par I(s) ? Et comment déclarer un point « important » sans
+seuil arbitraire ?
+
+**Décisions.**
+
+1. **Cohabitation, pas de remplacement.** `I(s)` s'ajoute **en plus** des drapeaux
+   discrets ; ceux-ci restent inchangés (non-régression testée). Les catégories restent
+   la lecture « coach » (un break point est un break point) ; I(s) est la lecture
+   quantitative (pondération des métriques, terciles de pression, tri des situations).
+   `point_importance` apparaît désormais dans la sortie de `point_pressure`.
+
+2. **Seuil empirique, pas absolu.** `is_high_importance` = point au-dessus du **75e
+   percentile de la distribution observée** de I(s) (`tag_pressure_points`), et non un
+   seuil fixe (`HIGH_IMPORTANCE_THRESHOLD=0.05` retiré). Aligné sur l'analyse
+   notationnelle (O'Donoghue 2007, `docs/SCIENCE.md`) : préférer un contrôle empirique
+   de la distribution à un seuil choisi a priori. `pressure_effect` compare les métriques
+   Shot_IQ/VACC/SQ par **tercile** d'importance pour la même raison.
+
+3. **Source unique du solveur.** Toute évaluation de I(s) passe par
+   `markov.point_importance` (mémoïsé) ; `importance.py` et `shot_quality.py` délèguent,
+   ne dupliquent jamais le solveur V(s)/I(s) (cohérent ADR-001, anti-fuite).
+
+**Justification.** Garde la lisibilité coach tout en débloquant une pondération continue
+des métriques par l'enjeu, sans introduire de seuil magique ni de second solveur.
