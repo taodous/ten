@@ -452,3 +452,60 @@ def compute_I(
     v_win = _value_internal(_advance(internal, True), p_serve, p_return, best_of)
     v_lose = _value_internal(_advance(internal, False), p_serve, p_return, best_of)
     return v_win - v_lose
+
+
+# --------------------------------------------------------------------------
+# Importance situationnelle I(s) (Klaassen & Magnus) — usage pipeline (J32)
+# --------------------------------------------------------------------------
+#
+# I(s) est une propriété du SCORE (pas du joueur) : combien le résultat du point
+# pèse sur l'issue du match. On l'évalue dans un match NEUTRE où chaque joueur
+# tient son service avec `p_server` (donc gagne sur retour avec 1 - p_server).
+# Étant une DIFFÉRENCE de win probabilities, I(s) est symétrique (même valeur du
+# point de vue serveur ou retourneur). Mémoïsé par état pour rester rapide à
+# l'échelle du million de points.
+
+# Taux de gain sur service moyen ATP (référence neutre pour I(s) situationnel).
+DEFAULT_P_SERVER = 0.64
+
+# Champs de l'état qui déterminent I(s) (clé de mémoïsation).
+IMPORTANCE_KEYS = ("set1", "set2", "gm1", "gm2", "srv_pts", "ret_pts", "is_tiebreak", "server")
+
+
+@lru_cache(maxsize=None)
+def _point_importance_cached(key: tuple, p_server: float, best_of: int) -> float:
+    """I(s) mémoïsé pour une clé d'état (voir `IMPORTANCE_KEYS`)."""
+    set1, set2, gm1, gm2, srv_pts, ret_pts, is_tb, server = key
+    state = {
+        "set1": set1, "set2": set2, "gm1": gm1, "gm2": gm2,
+        "srv_pts": srv_pts, "ret_pts": ret_pts, "is_tiebreak": is_tb, "server": server,
+    }
+    # Perspective = serveur ; modèle neutre (les deux tiennent avec p_server).
+    return compute_I(
+        state, p_serve=p_server, p_return=1.0 - p_server,
+        best_of=best_of, perspective=server,
+    )
+
+
+def point_importance(state: dict, p_server: float = DEFAULT_P_SERVER, best_of: int = 3) -> float:
+    """Importance I(s) d'un point, situationnelle et symétrique (J32).
+
+    I(s) = V(s | le serveur gagne le point) − V(s | le serveur perd le point),
+    évaluée dans un match neutre (chaque joueur tient son service avec `p_server`).
+    Réutilise `compute_I` / V(s) validés (Phase 0), sans dupliquer le solveur.
+
+    Args:
+        state: état de Markov (issu de `encode_state`) ; doit contenir les champs
+            de `IMPORTANCE_KEYS`.
+        p_server: probabilité qu'un joueur gagne un point sur son service (neutre).
+        best_of: nombre total de sets (3 ou 5).
+
+    Returns:
+        Importance du point (>= 0). Symétrique serveur/retourneur.
+    """
+    key = (
+        int(state["set1"]), int(state["set2"]), int(state["gm1"]), int(state["gm2"]),
+        int(state["srv_pts"]), int(state["ret_pts"]),
+        bool(state["is_tiebreak"]), int(state["server"]),
+    )
+    return _point_importance_cached(key, float(p_server), int(best_of))
