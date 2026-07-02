@@ -8,7 +8,7 @@
 > **Statut Phase 1 : ✅ COMPLÈTE (J6→J10).**
 > **Statut Phase 2 : ✅ COMPLÈTE (J11→J15).**
 > **Statut Phase 3 (enrichissement tactique) : ✅ COMPLÈTE (J16→J24).**
-> **Phase 5 (rigueur statistique, `docs/MATH_RIGOR.md`) : EN COURS (J32→J37).**
+> **Phase 5 (rigueur statistique, `docs/MATH_RIGOR.md`) : EN COURS (J32→J37, J34 fait).**
 > **Prochaine phase (produit) : Phase 4 — Produit commercial (backlog, tracking + licence).**
 
 ---
@@ -196,6 +196,13 @@ globale** (séquences d'échange conditionnées au contexte, ADR-003/004/005).
       Brier=0.249 (quasi baseline, cohérent avec la faible corrélation J19) ;
       les deux bien calibrés (`|gap|` max ≤ 0.011/10 tranches). ✅ *(161 tests)*
 
+### J34 — Intervalles de confiance de Wilson sur les win_rate (`engine.py`, `report.py`) ✅
+- [x] `wilson_interval(k, n, confidence=0.90)` (stdlib `NormalDist`, sans nouvelle
+      dépendance) ; `value_win_rate`/`value_baseline` de chaque assertion s'accompagnent
+      désormais de leur IC (`_AXIS_COLS`) ; `Matchup.confidence` propagé au rapport.
+- [x] IC se resserre avec `n` (synthétique + réel) ; testé sur Djokovic vs Federer
+      (1500 matchs) : format du rapport inchangé, IC affiché pour chaque situation. ✅ *(170 tests)*
+
 ---
 
 ## Backlog (au-delà des Phases 1-3)
@@ -279,3 +286,8 @@ _(Les jalons cochés sont datés ici au fil de l'eau.)_
   `cross_val_values`, zéro nouveau risque de fuite). Réel (400 matchs) : service
   Brier=0.220, échange Brier=0.249 (proche baseline 0.25, cohérent J19) ; bien
   calibrés (`|gap|` max ≤ 0.011). 161 tests verts.
+- 2026-07-02 — **J34 complété** : `wilson_interval(k, n, confidence)` dans
+  `engine.py` (stdlib, sans nouvelle dépendance) ; IC affiché à côté de chaque
+  `return_win_rate`/`return_baseline` et `value_win_rate`/`value_baseline` du
+  rapport, `Matchup.confidence` propagé. Validé réel (Djokovic vs Federer, 1500
+  matchs) : format inchangé, IC resserré avec `n`. 170 tests verts.

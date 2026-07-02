@@ -266,3 +266,79 @@ def test_rally_confrontation_sourced_dedup_and_floor():
     assert set(disp["direction"]) == {"middle"}
     assert (disp["n_value"] >= 30).all() and (~disp["below_floor"]).all()
     assert (disp["edge"] > 0).all()
+
+
+# --- J34 : wilson_interval + IC sur les assertions ---------------------------
+
+def test_wilson_interval_contains_point_estimate_and_bounded():
+    lo, hi = engine.wilson_interval(55, 100)
+    assert 0.0 <= lo <= 0.55 <= hi <= 1.0
+
+
+def test_wilson_interval_narrows_as_n_grows():
+    # Même proportion (50%), n croissant -> intervalle plus étroit (J34, critère).
+    lo10, hi10 = engine.wilson_interval(5, 10)
+    lo100, hi100 = engine.wilson_interval(50, 100)
+    lo1000, hi1000 = engine.wilson_interval(500, 1000)
+    width10, width100, width1000 = hi10 - lo10, hi100 - lo100, hi1000 - lo1000
+    assert width10 > width100 > width1000
+
+
+def test_wilson_interval_higher_confidence_is_wider():
+    lo90, hi90 = engine.wilson_interval(50, 100, confidence=0.90)
+    lo99, hi99 = engine.wilson_interval(50, 100, confidence=0.99)
+    assert (hi99 - lo99) > (hi90 - lo90)
+
+
+def test_wilson_interval_edge_cases():
+    assert all(np.isnan(v) for v in engine.wilson_interval(0, 0))
+    lo, hi = engine.wilson_interval(0, 20)
+    assert lo == pytest.approx(0.0) and hi > 0.0
+    lo, hi = engine.wilson_interval(20, 20)
+    assert hi == pytest.approx(1.0) and lo < 1.0
+
+
+def test_confront_axis_exposes_wilson_ci_columns():
+    x, y = _x_and_y()
+    mu = engine.build_matchup(x, y, min_serve=20, min_return=20, min_freq=0.15)
+    for col in (
+        "return_win_rate_lo", "return_win_rate_hi",
+        "return_baseline_lo", "return_baseline_hi",
+    ):
+        assert col in mu.exploit.columns
+    top = mu.exploit.iloc[0]
+    # L'IC encadre bien l'estimation ponctuelle.
+    assert top["return_win_rate_lo"] <= top["return_win_rate"] <= top["return_win_rate_hi"]
+    assert top["return_baseline_lo"] <= top["return_baseline"] <= top["return_baseline_hi"]
+
+
+def test_confront_ci_narrows_with_larger_sample():
+    # find_exploitation_zones(model_x, model_y) confronte le SERVICE de Y au RETOUR
+    # de X (Y prévisible, X fort en retour) -> c'est le retour de X (returner) qui
+    # porte n_return. Même win_rate (55%), effectif de retour x10 -> IC plus étroit.
+    y = _model("Y", serve_dirs={"body": (0.5, 60), "wide": (0.5, 60)},
+               return_rates={"body": (0.40, 100), "wide": (0.40, 100)})
+    x_small = _model("X", serve_dirs={"body": (0.5, 60), "wide": (0.5, 60)},
+                      return_rates={"body": (0.55, 30), "wide": (0.35, 30)})
+    x_large = _model("X", serve_dirs={"body": (0.5, 60), "wide": (0.5, 60)},
+                      return_rates={"body": (0.55, 300), "wide": (0.35, 300)})
+    ex_small = engine.find_exploitation_zones(x_small, y, min_serve=20, min_return=20, min_freq=0.15)
+    ex_large = engine.find_exploitation_zones(x_large, y, min_serve=20, min_return=20, min_freq=0.15)
+    row_small = ex_small[ex_small["serve_direction"] == "body"].iloc[0]
+    row_large = ex_large[ex_large["serve_direction"] == "body"].iloc[0]
+    width_small = row_small["return_win_rate_hi"] - row_small["return_win_rate_lo"]
+    width_large = row_large["return_win_rate_hi"] - row_large["return_win_rate_lo"]
+    assert width_large < width_small
+
+
+def test_build_matchup_confidence_propagates_to_wider_interval():
+    x, y = _x_and_y()
+    mu90 = engine.build_matchup(x, y, min_serve=20, min_return=20, min_freq=0.15, confidence=0.90)
+    mu99 = engine.build_matchup(x, y, min_serve=20, min_return=20, min_freq=0.15, confidence=0.99)
+    assert mu90.confidence == pytest.approx(0.90)
+    assert mu99.confidence == pytest.approx(0.99)
+    top90 = mu90.exploit.iloc[0]
+    top99 = mu99.exploit.iloc[0]
+    width90 = top90["return_win_rate_hi"] - top90["return_win_rate_lo"]
+    width99 = top99["return_win_rate_hi"] - top99["return_win_rate_lo"]
+    assert width99 > width90

@@ -28,7 +28,9 @@ Jalon : J12 — Moteur matchup.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
+from statistics import NormalDist
 
 import numpy as np
 import pandas as pd
@@ -50,37 +52,68 @@ RETURN_CONTEXT = ["serve_side", "serve_num"]
 RALLY_CONTEXT = ["off_def_band"]
 # Seuil plancher par défaut d'une assertion AFFICHÉE (ADR-005 §2).
 DEFAULT_FLOOR = 30
+# Niveau de confiance par défaut de l'intervalle de Wilson (J34, ADR-005 §2/§3).
+DEFAULT_CONFIDENCE = 0.90
 
 # Colonnes génériques d'une assertion (un axe quelconque : service ou échange).
 _AXIS_COLS = [
     "block", "axis", "context", "attacker", "defender", "direction", "freq",
-    "value_win_rate", "value_baseline", "pop_edge", "edge", "impact",
-    "n_action", "n_value", "below_floor",
+    "value_win_rate", "value_win_rate_lo", "value_win_rate_hi",
+    "value_baseline", "value_baseline_lo", "value_baseline_hi",
+    "pop_edge", "edge", "impact", "n_action", "n_value", "below_floor",
 ]
 
 
+def wilson_interval(k: int, n: int, confidence: float = DEFAULT_CONFIDENCE) -> tuple[float, float]:
+    """Intervalle de confiance de Wilson pour une proportion `k / n` (J34).
+
+    Référence standard pour une proportion — plus fiable que l'approximation
+    normale classique quand `n` est petit ou la proportion proche de 0/1,
+    exactement le régime des cellules matchup (30 à quelques centaines de
+    points). Réf. Wilson (1927), `docs/MATH_RIGOR.md` §2.
+
+    Args:
+        k: nombre de succès observés (0 <= k <= n).
+        n: taille d'échantillon.
+        confidence: niveau de confiance visé (ex. 0.90 = IC à 90%).
+
+    Returns:
+        Couple (borne basse, borne haute) dans [0, 1]. `(nan, nan)` si `n <= 0`.
+    """
+    if n <= 0:
+        return float("nan"), float("nan")
+    p = k / n
+    z = NormalDist().inv_cdf(1 - (1 - confidence) / 2)
+    denom = 1 + z**2 / n
+    center = (p + z**2 / (2 * n)) / denom
+    margin = z * math.sqrt(p * (1 - p) / n + z**2 / (4 * n**2)) / denom
+    return max(0.0, center - margin), min(1.0, center + margin)
+
+
 def _baseline_by_context(rv: pd.DataFrame, ctx_cols: list[str]) -> dict:
-    """Taux de victoire défensif moyen par contexte, pondéré par effectif.
+    """Taux de victoire défensif moyen par contexte (+ effectif total), pondéré.
 
     La référence est prise par contexte COMPLET pour que l'avantage d'une direction
     soit comparé à la moyenne du même contexte (sinon un défenseur globalement
-    meilleur dans un contexte biaiserait toutes ses cellules).
+    meilleur dans un contexte biaiserait toutes ses cellules). L'effectif total
+    est renvoyé pour permettre un IC de Wilson sur cette moyenne agrégée (J34) —
+    approximation : la moyenne pondérée sur plusieurs directions est traitée comme
+    une proportion `k/n` de taille `n` = effectif total du contexte.
 
     Args:
         rv: table de défense (ctx_cols + direction, n, win_rate).
         ctx_cols: colonnes du contexte.
 
     Returns:
-        Dict (tuple de contexte) -> taux de victoire défensif moyen.
+        Dict (tuple de contexte) -> (taux de victoire défensif moyen, n total).
     """
     out = {}
     if len(rv) == 0:
         return out
     for ctx, grp in rv.groupby(ctx_cols):
         tot = float(grp["n"].sum())
-        out[(ctx,) if not isinstance(ctx, tuple) else ctx] = (
-            float((grp["win_rate"] * grp["n"]).sum() / tot) if tot > 0 else float("nan")
-        )
+        mean = float((grp["win_rate"] * grp["n"]).sum() / tot) if tot > 0 else float("nan")
+        out[(ctx,) if not isinstance(ctx, tuple) else ctx] = (mean, tot)
     return out
 
 
@@ -88,6 +121,7 @@ def _confront_axis(
     profile: pd.DataFrame, defense: pd.DataFrame, defense_pop: pd.DataFrame,
     ctx_cols: list[str], attacker: str, defender: str, block: str, axis: str,
     min_action: int, min_value: int, min_freq: float, floor: int,
+    confidence: float = DEFAULT_CONFIDENCE,
 ) -> pd.DataFrame:
     """Confronte la TENDANCE d'un attaquant à la FORCE défensive d'un adversaire.
 
@@ -113,9 +147,12 @@ def _confront_axis(
         min_value: effectif minimal de la cellule défensive.
         min_freq: fréquence minimale de la direction.
         floor: seuil plancher d'affichage.
+        confidence: niveau de confiance de l'IC de Wilson sur `value_win_rate`/
+            `value_baseline` (J34, `wilson_interval`).
 
     Returns:
-        DataFrame `_AXIS_COLS`, trié par `impact` décroissant.
+        DataFrame `_AXIS_COLS` (dont `value_win_rate_lo/hi` et
+        `value_baseline_lo/hi`, IC de Wilson), trié par `impact` décroissant.
     """
     if len(profile) == 0 or len(defense) == 0:
         return pd.DataFrame(columns=_AXIS_COLS)
@@ -137,16 +174,25 @@ def _confront_axis(
         if n_value < min_value:
             continue
         win = float(drow["win_rate"])
-        base = player_base.get(ctx, np.nan)
+        base, base_n = player_base.get(ctx, (np.nan, 0))
         pop_edge = np.nan
         if pop_by_cell is not None and cell in pop_by_cell.index:
-            pop_edge = float(pop_by_cell.loc[cell, "win_rate"]) - pop_base.get(ctx, np.nan)
+            pop_mean, _ = pop_base.get(ctx, (np.nan, 0))
+            pop_edge = float(pop_by_cell.loc[cell, "win_rate"]) - pop_mean
         edge = (win - base) - pop_edge                 # avantage PROPRE au matchup
+        win_lo, win_hi = wilson_interval(round(win * n_value), n_value, confidence)
+        if base_n > 0 and not math.isnan(base):
+            base_lo, base_hi = wilson_interval(round(base * base_n), int(base_n), confidence)
+        else:
+            base_lo, base_hi = float("nan"), float("nan")
         rows.append(
             {
                 "block": block, "axis": axis, "context": "/".join(map(str, ctx)),
                 "attacker": attacker, "defender": defender, "direction": direction,
-                "freq": freq, "value_win_rate": win, "value_baseline": base,
+                "freq": freq, "value_win_rate": win,
+                "value_win_rate_lo": win_lo, "value_win_rate_hi": win_hi,
+                "value_baseline": base,
+                "value_baseline_lo": base_lo, "value_baseline_hi": base_hi,
                 "pop_edge": pop_edge, "edge": edge, "impact": freq * edge,
                 "n_action": n_dir, "n_value": n_value, "below_floor": n_value < floor,
             }
@@ -159,18 +205,23 @@ def _confront_axis(
 _SERVE_RENAME = {
     "attacker": "server", "defender": "returner", "direction": "serve_direction",
     "freq": "serve_freq", "value_win_rate": "return_win_rate",
-    "value_baseline": "return_baseline", "n_action": "n_serve", "n_value": "n_return",
+    "value_win_rate_lo": "return_win_rate_lo", "value_win_rate_hi": "return_win_rate_hi",
+    "value_baseline": "return_baseline",
+    "value_baseline_lo": "return_baseline_lo", "value_baseline_hi": "return_baseline_hi",
+    "n_action": "n_serve", "n_value": "n_return",
 }
 _SERVE_COLS = [
     "block", "context", "server", "returner", "serve_direction", "serve_freq",
-    "entropy", "return_win_rate", "return_baseline", "pop_edge", "edge", "impact",
-    "n_serve", "n_return", "below_floor",
+    "entropy", "return_win_rate", "return_win_rate_lo", "return_win_rate_hi",
+    "return_baseline", "return_baseline_lo", "return_baseline_hi",
+    "pop_edge", "edge", "impact", "n_serve", "n_return", "below_floor",
 ]
 
 
 def _confront(
     server: PlayerModel, returner: PlayerModel, block: str,
     min_serve: int, min_return: int, min_freq: float, floor: int = DEFAULT_FLOOR,
+    confidence: float = DEFAULT_CONFIDENCE,
 ) -> pd.DataFrame:
     """Confronte les directions de service de `server` à la force de retour de `returner`.
 
@@ -180,7 +231,7 @@ def _confront(
     base = _confront_axis(
         server.serve_profile, returner.return_value, returner.return_value_pop,
         RETURN_CONTEXT, server.player, returner.player, block, "serve",
-        min_serve, min_return, min_freq, floor,
+        min_serve, min_return, min_freq, floor, confidence,
     )
     if len(base) == 0:
         return pd.DataFrame(columns=_SERVE_COLS)
@@ -198,6 +249,7 @@ def _confront(
 def _confront_rally(
     attacker: PlayerModel, defender: PlayerModel, block: str,
     min_attack: int, min_defense: int, min_freq: float, floor: int = DEFAULT_FLOOR,
+    confidence: float = DEFAULT_CONFIDENCE,
 ) -> pd.DataFrame:
     """Confronte la tendance d'ÉCHANGE de `attacker` à la défense d'échange de `defender`.
 
@@ -208,7 +260,7 @@ def _confront_rally(
     return _confront_axis(
         attacker.rally_profile, defender.rally_defense, defender.rally_defense_pop,
         RALLY_CONTEXT, attacker.player, defender.player, block, "rally",
-        min_attack, min_defense, min_freq, floor,
+        min_attack, min_defense, min_freq, floor, confidence,
     )
 
 
@@ -267,6 +319,7 @@ class Matchup:
         x_pressure: fragilité de X sous pression (décision/exécution).
         y_return_baseline: taux de retour global de Y (capacité à créer la pression).
         floor: seuil plancher d'affichage appliqué aux assertions.
+        confidence: niveau de confiance de l'IC de Wilson des assertions (J34).
     """
 
     player_x: str
@@ -278,6 +331,7 @@ class Matchup:
     exploit_rally: pd.DataFrame = field(default_factory=pd.DataFrame)
     risks_rally: pd.DataFrame = field(default_factory=pd.DataFrame)
     floor: int = DEFAULT_FLOOR
+    confidence: float = DEFAULT_CONFIDENCE
 
 
 def build_matchup(
@@ -288,6 +342,7 @@ def build_matchup(
     min_freq: float = 0.15,
     floor: int = DEFAULT_FLOOR,
     min_rally: int = 20,
+    confidence: float = DEFAULT_CONFIDENCE,
 ) -> Matchup:
     """Construit l'analyse de matchup complète X vs Y (service ET échange, J23).
 
@@ -299,15 +354,17 @@ def build_matchup(
         min_freq: fréquence minimale d'une direction.
         floor: seuil plancher d'AFFICHAGE des assertions (ADR-005 §2).
         min_rally: effectif minimal de coups de fond (tendance et défense).
+        confidence: niveau de confiance de l'IC de Wilson sur chaque
+            `value_win_rate`/`value_baseline` affiché (J34).
 
     Returns:
         `Matchup` : zones d'exploitation et risques de SERVICE et d'ÉCHANGE,
         fragilité de X sous pression et capacité de retour de Y.
     """
-    exploit = _confront(model_y, model_x, "exploit", min_serve, min_return, min_freq, floor)
-    risks = _confront(model_x, model_y, "risk", min_serve, min_return, min_freq, floor)
-    exploit_rally = _confront_rally(model_y, model_x, "exploit", min_rally, min_rally, min_freq, floor)
-    risks_rally = _confront_rally(model_x, model_y, "risk", min_rally, min_rally, min_freq, floor)
+    exploit = _confront(model_y, model_x, "exploit", min_serve, min_return, min_freq, floor, confidence)
+    risks = _confront(model_x, model_y, "risk", min_serve, min_return, min_freq, floor, confidence)
+    exploit_rally = _confront_rally(model_y, model_x, "exploit", min_rally, min_rally, min_freq, floor, confidence)
+    risks_rally = _confront_rally(model_x, model_y, "risk", min_rally, min_rally, min_freq, floor, confidence)
     return Matchup(
         player_x=model_x.player,
         player_y=model_y.player,
@@ -318,6 +375,7 @@ def build_matchup(
         x_pressure=_pressure_fragility(model_x),
         y_return_baseline=_returner_baseline(model_y),
         floor=floor,
+        confidence=confidence,
     )
 
 

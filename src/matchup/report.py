@@ -46,6 +46,13 @@ def _signed_pts(x: float) -> str:
     return "n/a" if pd.isna(x) else f"{100 * x:+.1f} pts"
 
 
+def _ci(lo: float, hi: float, confidence: float) -> str:
+    """Formate un intervalle de confiance de Wilson [lo, hi] en pourcentages (J34)."""
+    if pd.isna(lo) or pd.isna(hi):
+        return ""
+    return f" [IC{100 * confidence:.0f}% {100 * lo:.0f}–{100 * hi:.0f}%]"
+
+
 def _predictability_label(entropy: float) -> str:
     """Qualifie la prévisibilité depuis l'entropie de π (max log2(3) ≈ 1.58)."""
     if pd.isna(entropy):
@@ -160,7 +167,7 @@ def render_opponent_profile(model_y: PlayerModel) -> str:
     return "\n".join(lines)
 
 
-def _format_situations(df: pd.DataFrame, verb: str, top_n: int) -> list[str]:
+def _format_situations(df: pd.DataFrame, verb: str, top_n: int, confidence: float) -> list[str]:
     """Formate les situations de SERVICE affichables (edge>0 ET au-dessus du plancher)."""
     rows = displayable(df).head(top_n)              # exclut edge<=0 ET below_floor (J24)
     if len(rows) == 0:
@@ -171,14 +178,15 @@ def _format_situations(df: pd.DataFrame, verb: str, top_n: int) -> list[str]:
         out.append(
             f"- Quand **{r.server}** sert **{direction}** en **{r.context}** "
             f"({_pct(r.serve_freq)}, n={int(r.n_serve)}), **{r.returner}** {verb} "
-            f"**{_pct(r.return_win_rate)}** (sa moyenne dans ce contexte : "
-            f"{_pct(r.return_baseline)} ; avantage net {_signed_pts(r.edge)} vs un "
-            f"retourneur moyen, n={int(r.n_return)})."
+            f"**{_pct(r.return_win_rate)}**{_ci(r.return_win_rate_lo, r.return_win_rate_hi, confidence)} "
+            f"(sa moyenne dans ce contexte : {_pct(r.return_baseline)}"
+            f"{_ci(r.return_baseline_lo, r.return_baseline_hi, confidence)} ; "
+            f"avantage net {_signed_pts(r.edge)} vs un retourneur moyen, n={int(r.n_return)})."
         )
     return out
 
 
-def _format_rally(df: pd.DataFrame, verb: str, top_n: int) -> list[str]:
+def _format_rally(df: pd.DataFrame, verb: str, top_n: int, confidence: float) -> list[str]:
     """Formate les situations d'ÉCHANGE affichables (J24), sourcées (métrique + n + contexte)."""
     rows = displayable(df).head(top_n)
     if len(rows) == 0:
@@ -190,8 +198,9 @@ def _format_rally(df: pd.DataFrame, verb: str, top_n: int) -> list[str]:
         out.append(
             f"- En échange, quand **{r.attacker}** joue **{direction}** depuis une position "
             f"**{band}** (n={int(r.n_action)}), **{r.defender}** {verb} "
-            f"**{_pct(r.value_win_rate)}** (vs {_pct(r.value_baseline)} en moyenne, "
-            f"avantage net {_signed_pts(r.edge)}, contexte: échange depuis {band}, "
+            f"**{_pct(r.value_win_rate)}**{_ci(r.value_win_rate_lo, r.value_win_rate_hi, confidence)} "
+            f"(vs {_pct(r.value_baseline)}{_ci(r.value_baseline_lo, r.value_baseline_hi, confidence)} "
+            f"en moyenne, avantage net {_signed_pts(r.edge)}, contexte: échange depuis {band}, "
             f"n={int(r.n_value)})."
         )
     return out
@@ -205,9 +214,13 @@ def render_exploitation(matchup: Matchup, top_n: int = 3) -> str:
         "",
         "## Au service de l'adversaire",
     ]
-    lines += _format_situations(matchup.exploit, verb="le retourne efficacement", top_n=top_n)
+    lines += _format_situations(
+        matchup.exploit, verb="le retourne efficacement", top_n=top_n, confidence=matchup.confidence
+    )
     lines += ["", "## En échange"]
-    lines += _format_rally(matchup.exploit_rally, verb="neutralise", top_n=top_n)
+    lines += _format_rally(
+        matchup.exploit_rally, verb="neutralise", top_n=top_n, confidence=matchup.confidence
+    )
     return "\n".join(lines)
 
 
@@ -220,9 +233,13 @@ def render_risks(matchup: Matchup, top_n: int = 3) -> str:
         "",
         "## Au service",
     ]
-    lines += _format_situations(matchup.risks, verb="le punit", top_n=top_n)
+    lines += _format_situations(
+        matchup.risks, verb="le punit", top_n=top_n, confidence=matchup.confidence
+    )
     lines += ["", "## En échange"]
-    lines += _format_rally(matchup.risks_rally, verb="neutralise", top_n=top_n)
+    lines += _format_rally(
+        matchup.risks_rally, verb="neutralise", top_n=top_n, confidence=matchup.confidence
+    )
     lines += ["", "## Sous pression"]
 
     frag = matchup.x_pressure

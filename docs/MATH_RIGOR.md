@@ -175,7 +175,7 @@ contexte enrichi appliqué). Les deux modèles sont **bien calibrés** : écart
 `|gap|` max ≤ 0.011 sur 10 tranches, aucune tranche mal calibrée détectée.
 Détail dans `docs/JOURNAL.md`.
 
-### J34 — Intervalles de confiance (Wilson) sur les win_rate affichés
+### J34 — Intervalles de confiance (Wilson) sur les win_rate affichés ✅
 **Fichiers** : `src/matchup/engine.py` (`_confront_axis`, nouvelle fonction
 `wilson_interval(k, n, confidence=0.90)`), `src/matchup/report.py` (afficher
 l'IC à côté de chaque win_rate).
@@ -183,6 +183,18 @@ l'IC à côté de chaque win_rate).
 **Source** : Wilson (1927), §2. **Critère de succès** : test vérifiant que
 l'IC se resserre quand `n` augmente (données synthétiques) ; rapport réel
 affichant les IC sans casser le format existant.
+**Résultat** : `wilson_interval(k, n, confidence)` (stdlib `statistics.NormalDist`,
+pas de nouvelle dépendance) exposé sur `value_win_rate`/`value_baseline` de
+chaque assertion (`value_win_rate_lo/hi`, `value_baseline_lo/hi` dans
+`_AXIS_COLS`, renommées `return_*`/`return_baseline_*` côté service). `Matchup`
+porte désormais `confidence` (défaut 0.90), propagé au libellé `[ICxx% lo–hi%]`
+du rapport. Validé sur données réelles (Djokovic vs Federer, 1500 matchs) :
+IC affichés pour chaque situation sans casser le format (ex. n=8655 → IC90%
+55–56% étroit ; n=381 → IC90% 52–61% large), cohérent avec le resserrement
+attendu en fonction de `n`. Note perf (hors scope J34) : `build_player_model`
+a pris ~150s pour 2 joueurs sur cet échantillon, dominé par le calcul
+point-par-point de `point_importance` (J32, `iterrows` non vectorisé) —
+signalé pour un futur jalon, pas corrigé ici.
 
 ### J35 — Test de significativité (bootstrap) sur les `edge`
 **Fichiers** : `src/matchup/engine.py` (nouvelle fonction

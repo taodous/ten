@@ -89,3 +89,21 @@ def test_report_includes_rally_and_style_sections():
     # Bloc 2 : section echange avec une assertion sourcee.
     assert "## En échange" in txt
     assert "depuis une position" in txt and "n=" in txt
+
+
+# --- J34 : intervalle de confiance de Wilson dans le rapport -----------------
+
+def test_report_includes_wilson_ci_without_breaking_format():
+    x, y = _x_and_y()
+    txt = report.generate_report(x, y, min_serve=20, min_return=20, min_freq=0.15)
+    assert "IC90%" in txt
+    # Le format historique reste intact (n=, pts, structure 3 blocs).
+    for marker in ("Bloc 1", "Bloc 2", "Bloc 3", "n=", "pts"):
+        assert marker in txt
+
+
+def test_report_ci_label_reflects_custom_confidence():
+    x, y = _x_and_y()
+    txt = report.generate_report(x, y, min_serve=20, min_return=20, min_freq=0.15, confidence=0.99)
+    assert "IC99%" in txt
+    assert "IC90%" not in txt

@@ -196,3 +196,28 @@ discriminant" plutôt qu'un problème de calibration à corriger. Tests : Brier
 sous baseline avec contexte informatif, proche de la baseline sans signal,
 anti-fuite (scénario match "gagne tout" ne fait pas chuter artificiellement le
 score), écarts de fiabilité petits sur données calibrées, cas vides. 161 tests.
+
+**J34 — Intervalles de confiance de Wilson sur les win_rate** ✅ (`engine.py`, `report.py`)
+Les `edge`/`win_rate` du rapport n'indiquaient jamais si un écart était
+distinguable du bruit d'échantillonnage. `wilson_interval(k, n,
+confidence=0.90)` (stdlib `statistics.NormalDist`, aucune nouvelle dépendance)
+calcule l'IC d'une proportion — plus fiable que l'approximation normale quand
+`n` est petit ou la proportion proche de 0/1 (régime des cellules matchup, 30 à
+quelques centaines de points ; Wilson 1927, `docs/MATH_RIGOR.md` §2).
+`_confront_axis` calcule désormais l'IC de `value_win_rate` (k=win×n_value) ET
+de `value_baseline` (approximation : moyenne pondérée sur plusieurs directions
+traitée comme une proportion de taille = effectif total du contexte) ;
+`_baseline_by_context` renvoie `(moyenne, n)` au lieu d'un scalaire.
+`Matchup.confidence` (défaut 0.90) est propagé au rapport, qui affiche
+`[ICxx% lo–hi%]` à côté de chaque win_rate/baseline (service ET échange), sans
+changer le format historique (toujours testé par `in`, pas d'égalité stricte).
+Validation réelle (Djokovic vs Federer, 1500 matchs, ~4 min de pipeline) : IC
+affichés sur toutes les situations, se resserrant avec `n` (ex. n=8655 → IC90%
+55–56% ; n=381 → IC90% 52–61%). Note perf hors-scope : `build_player_model` a
+pris ~150s pour les 2 joueurs, dominé par le calcul point-par-point de
+`point_importance` (J32, boucle `iterrows` non vectorisée sur ~255k points ×2)
+— à optimiser dans un futur jalon, pas dans J34. Tests : IC contient
+l'estimation ponctuelle, se resserre avec `n`, s'élargit avec la confiance
+visée, cas limites (k=0, k=n, n=0), colonnes IC présentes sur les assertions
+réelles du moteur, `confidence` personnalisée propagée au libellé du rapport.
+170 tests.
