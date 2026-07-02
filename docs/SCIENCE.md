@@ -120,6 +120,49 @@ Cooper, S.-M., Hughes, M., O'Donoghue, P. & Nevill, A. (2007). *A simple
 statistical method for assessing the reliability of data entered into sport
 performance analysis systems*. Int. J. Perform. Anal. Sport, 7, 87–109.
 
+## Preuve — identité de décomposition SQ = VACC − coût décisionnel
+
+À partir des définitions déjà posées (`shot_quality.py`) :
+```
+SQ_t           = y − V_best(s)             (issue vs meilleure décision)
+VACC_t         = y − V_chosen(s)           (résidu d'exécution)
+Shot_IQ_cost_t = V_best(s) − V_chosen(s)   (coût décisionnel, ≥ 0)
+
+VACC_t − Shot_IQ_cost_t = (y − V_chosen(s)) − (V_best(s) − V_chosen(s))
+                        = y − V_best(s)
+                        = SQ_t   ∎
+```
+L'identité est donc structurellement garantie par construction, pas un
+résultat numérique heureux (elle est aussi vérifiée empiriquement à 5.5e-17,
+erreur d'arrondi flottant).
+
+## Rigueur statistique — shrinkage, intervalles de confiance, calibration
+
+Plusieurs constantes du modèle (`alpha=20, beta=50` du shrinkage de
+`ActionValueModel`, plancher `n≥30`) sont aujourd'hui fixées à la main. La
+littérature statistique fournit des méthodes pour les dériver plutôt que les
+deviner, et pour quantifier l'incertitude des `edge`/`win_rate` affichés au
+lieu de les présenter comme des certitudes. Voir `docs/MATH_RIGOR.md` pour le
+détail complet et le plan d'implémentation (J33→J37).
+
+- **Shrinkage empirique / James-Stein** : Efron, B. & Morris, C. (1975). *Data
+  analysis using Stein's estimator and its generalizations*. JASA, 70(350),
+  311–319. → justifie `alpha`/`beta` par la donnée plutôt qu'à la main.
+- **Intervalle de confiance d'une proportion** : Wilson, E.B. (1927).
+  *Probable inference, the law of succession, and statistical inference*.
+  JASA, 22(158), 209–212. → IC sur chaque `win_rate` affiché.
+- **Bootstrap** : Efron, B. (1979). *Bootstrap methods: Another look at the
+  jackknife*. The Annals of Statistics, 7(1), 1–26. → test de significativité
+  sur les `edge`.
+- **Analyse de puissance / taille d'échantillon** : Cohen, J. (1988).
+  *Statistical Power Analysis for the Behavioral Sciences* (2nd ed.). Erlbaum.
+  → justifier le plancher `n≥30` par une marge d'erreur ciblée plutôt qu'un
+  chiffre rond.
+- **Calibration de prévisions probabilistes** : Brier, G.W. (1950).
+  *Verification of forecasts expressed in terms of probability*. Monthly
+  Weather Review, 78(1), 1–3. → score de Brier et diagramme de fiabilité pour
+  `V(a|s)`, en complément de la corrélation OOS déjà mesurée.
+
 ## Métriques de référence
 
 ```python
@@ -143,4 +186,9 @@ pi_p(a|s) = P(joueur p choisit a dans s)   # behavioral cloning
 | Wardlaw Directionals | Croisé vs long de ligne (vocabulaire coach) |
 | 6 game situations (ITF/PTR) | Mapping des phases de jeu |
 | O'Donoghue (2007), IJPAS 7(1) | Fiabilité et seuils d'échantillon |
+| Efron & Morris (1975), JASA 70(350) | Shrinkage empirique (alpha/beta) |
+| Wilson (1927), JASA 22(158) | Intervalle de confiance des win_rate |
+| Efron (1979), Annals of Statistics 7(1) | Bootstrap, significativité des edges |
+| Cohen (1988), Statistical Power Analysis | Justification du plancher n≥30 |
+| Brier (1950), Monthly Weather Review 78(1) | Calibration de V(a\|s) |
 | Sackmann, J., Match Charting Project | Source de données |

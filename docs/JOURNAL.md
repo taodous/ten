@@ -176,4 +176,23 @@ Shot_IQ/VACC/SQ par tercile d'importance. `shot_quality.point_pressure` expose d
 `high_pressure` inchangés). ADR-006 (I(s) continu + catégories cohabitent). Tests :
 symétrie serveur/retourneur de I(s), cohérence (I(s) plus fort sur break points),
 non-régression des drapeaux ; vérifié sur match réel (Davydenko vs Del Potro 2009,
-I(s) 0.005-0.14, moyenne plus haute sous pression). 153 tests.
+I(s) 0.005-0.14, moyenne plus haute sous pression). 154 tests.
+
+**J33 — Diagnostics de calibration de V(a|s)** ✅ (`action_value.py`)
+Une corrélation OOS modeste (0.22 à J8, 0.062 après enrichissement à J19) ne dit
+rien de la calibration. `brier_score(model, events)` et `reliability_table(model,
+events, n_bins=10)` réutilisent `cross_val_values` en interne (le `model` passé
+sert de gabarit d'hyperparamètres — colonnes, vocabulaire, shrinkage — jamais de
+prédicteur direct en-échantillon) : même schéma anti-fuite, zéro nouveau risque.
+Validation réelle (échantillon de 400 matchs, `n_folds=5`, seed=42) :
+- **Service** : Brier=0.220 (baseline constante 0.25) ; bien calibré, `|gap|`
+  max=0.0066 sur 10 tranches.
+- **Échange enrichi** : Brier=0.249 (quasi baseline, cohérent avec la faible
+  corrélation de J19 — le contexte enrichi discrimine peu en probabilité brute
+  malgré une bonne calibration) ; `|gap|` max=0.0111 sur 10 tranches.
+Aucune tranche mal calibrée détectée dans les deux cas (tous les écarts <
+1.2 point de probabilité) — la conclusion est donc "bien calibré, faiblement
+discriminant" plutôt qu'un problème de calibration à corriger. Tests : Brier
+sous baseline avec contexte informatif, proche de la baseline sans signal,
+anti-fuite (scénario match "gagne tout" ne fait pas chuter artificiellement le
+score), écarts de fiabilité petits sur données calibrées, cas vides. 161 tests.

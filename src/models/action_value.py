@@ -299,3 +299,105 @@ def cross_val_values(
             ctx = tuple(arr[i] for arr in ctx_arrays)
             out[i] = model.value(ctx, act_arr[i])
     return out
+
+
+# --------------------------------------------------------------------------
+# J33 — Diagnostics de calibration de V(a|s) : Brier score + reliability diagram
+# --------------------------------------------------------------------------
+#
+# Une corrélation hors-échantillon modeste (0.22 à J8, 0.062 après enrichissement
+# du contexte à J19) ne dit rien de la CALIBRATION : quand le modèle prédit 60%,
+# le frappeur gagne-t-il vraiment ~60% du temps ? C'est la calibration, pas la
+# corrélation, qui légitime la lecture d'un `edge` comme un point de probabilité
+# (Brier 1950, docs/MATH_RIGOR.md §4). Les deux diagnostics réutilisent
+# `cross_val_values` (même schéma anti-fuite : un point n'est jamais noté par un
+# modèle entraîné sur son propre match) — aucun nouveau risque de fuite.
+
+
+def _oos_predictions_and_outcomes(
+    model: ActionValueModel, events: pd.DataFrame, n_folds: int, seed: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Prédictions OOS (via `cross_val_values`) et issues réalisées, filtrées des NaN.
+
+    Réutilise les hyperparamètres de `model` (colonnes, vocabulaire, shrinkage)
+    pour re-entraîner par pli, exactement comme `cross_val_values` : le modèle
+    passé en argument sert de gabarit de configuration, pas de prédicteur direct
+    (qui serait en-échantillon et donc circulaire).
+    """
+    oos = cross_val_values(
+        events, model.context_cols, model.action_col, tuple(model.actions),
+        model.target, model.alpha, model.beta, n_folds=n_folds, seed=seed,
+    )
+    y = pd.to_numeric(events[model.target], errors="coerce").to_numpy()
+    valid = ~np.isnan(oos) & ~np.isnan(y)
+    return oos[valid], y[valid]
+
+
+def brier_score(
+    model: ActionValueModel, events: pd.DataFrame, n_folds: int = 5, seed: int = 42
+) -> float:
+    """Score de Brier de `model` sur `events`, évalué hors-échantillon (anti-fuite).
+
+    Brier = moyenne((probabilité prédite − issue réalisée)²) ; 0 = parfait,
+    0.25 = aussi bon qu'une prédiction constante à 0.5 sur une cible équilibrée.
+
+    Args:
+        model: `ActionValueModel` dont on réutilise les hyperparamètres (colonnes
+            de contexte, action, vocabulaire, shrinkage) — pas les poids fittés
+            directement, pour rester hors-échantillon (cf. `cross_val_values`).
+        events: décisions (contexte + action + issue, avec `match_id`).
+        n_folds: nombre de plis (par match).
+        seed: graine d'affectation des plis.
+
+    Returns:
+        Score de Brier (>= 0) ; `nan` si `events` ne fournit aucune paire valide.
+    """
+    oos, y = _oos_predictions_and_outcomes(model, events, n_folds, seed)
+    if len(oos) == 0:
+        return float("nan")
+    return float(np.mean((oos - y) ** 2))
+
+
+def reliability_table(
+    model: ActionValueModel,
+    events: pd.DataFrame,
+    n_bins: int = 10,
+    n_folds: int = 5,
+    seed: int = 42,
+) -> pd.DataFrame:
+    """Diagramme de fiabilité de `model` : prédiction moyenne vs taux observé par tranche.
+
+    Regroupe les prédictions OOS en `n_bins` tranches de probabilité (quantiles),
+    et compare dans chaque tranche la prédiction moyenne à la fréquence réelle de
+    victoire du frappeur. Un modèle bien calibré a `mean_predicted ≈ mean_actual`
+    dans toutes les tranches.
+
+    Args:
+        model: `ActionValueModel` dont on réutilise les hyperparamètres (cf.
+            `brier_score`).
+        events: décisions (contexte + action + issue, avec `match_id`).
+        n_bins: nombre de tranches de probabilité visées (repli automatique si
+            les prédictions comportent trop de valeurs égales pour `n_bins`
+            tranches distinctes).
+        n_folds: nombre de plis (par match).
+        seed: graine d'affectation des plis.
+
+    Returns:
+        DataFrame indexé par tranche (0 = probabilités les plus basses) avec
+        `mean_predicted`, `mean_actual`, `gap` (= predicted − actual) et `n`.
+        Vide si `events` ne fournit aucune paire valide.
+    """
+    oos, y = _oos_predictions_and_outcomes(model, events, n_folds, seed)
+    if len(oos) == 0:
+        return pd.DataFrame(columns=["mean_predicted", "mean_actual", "gap", "n"])
+
+    n_unique = len(np.unique(oos))
+    bins = pd.qcut(oos, q=min(n_bins, n_unique), labels=False, duplicates="drop")
+    df = pd.DataFrame({"predicted": oos, "actual": y, "bin": bins})
+    table = df.groupby("bin").agg(
+        mean_predicted=("predicted", "mean"),
+        mean_actual=("actual", "mean"),
+        n=("actual", "size"),
+    )
+    table["gap"] = table["mean_predicted"] - table["mean_actual"]
+    return table[["mean_predicted", "mean_actual", "gap", "n"]]

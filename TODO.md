@@ -8,7 +8,8 @@
 > **Statut Phase 1 : ✅ COMPLÈTE (J6→J10).**
 > **Statut Phase 2 : ✅ COMPLÈTE (J11→J15).**
 > **Statut Phase 3 (enrichissement tactique) : ✅ COMPLÈTE (J16→J24).**
-> **Prochaine phase : Phase 4 — Produit commercial (backlog, tracking + licence).**
+> **Phase 5 (rigueur statistique, `docs/MATH_RIGOR.md`) : EN COURS (J32→J37).**
+> **Prochaine phase (produit) : Phase 4 — Produit commercial (backlog, tracking + licence).**
 
 ---
 
@@ -186,7 +187,14 @@ globale** (séquences d'échange conditionnées au contexte, ADR-003/004/005).
 - [x] `shot_quality.point_pressure` ajoute `point_importance` **en plus** des drapeaux
       discrets (non-régression `break_point`/`is_tiebreak`/`high_pressure`).
 - [x] Symétrie serveur/retourneur + cohérence (I(s) > sur break points) testées ;
-      `point_importance` vérifié sur match réel. ✅ *(153 tests)*
+      `point_importance` vérifié sur match réel. ✅ *(154 tests)*
+
+### J33 — Diagnostics de calibration de V(a|s) (`action_value.py`) ✅
+- [x] `brier_score(model, events)` + `reliability_table(model, events, n_bins=10)`,
+      réutilisant `cross_val_values` (même schéma anti-fuite, pas de nouveau risque).
+- [x] Validé sur données réelles (400 matchs) : service Brier=0.220, échange
+      Brier=0.249 (quasi baseline, cohérent avec la faible corrélation J19) ;
+      les deux bien calibrés (`|gap|` max ≤ 0.011/10 tranches). ✅ *(161 tests)*
 
 ---
 
@@ -265,4 +273,9 @@ _(Les jalons cochés sont datés ici au fil de l'eau.)_
 - 2026-07-02 — **J32 complété** : branchement de I(s) dans le pipeline (`importance.py`
   implémenté, `point_pressure` enrichi de `point_importance`). Seuil `is_high_importance`
   empirique (75e percentile), terciles Shot_IQ/VACC/SQ, source unique `markov.point_importance`
-  (ADR-006). Symétrie + cohérence testées, vérifié sur match réel. 153 tests verts.
+  (ADR-006). Symétrie + cohérence testées, vérifié sur match réel. 154 tests verts.
+- 2026-07-02 — **J33 complété** : diagnostics de calibration de `V(a|s)`
+  (`brier_score`, `reliability_table` dans `action_value.py`, hors-échantillon via
+  `cross_val_values`, zéro nouveau risque de fuite). Réel (400 matchs) : service
+  Brier=0.220, échange Brier=0.249 (proche baseline 0.25, cohérent J19) ; bien
+  calibrés (`|gap|` max ≤ 0.011). 161 tests verts.

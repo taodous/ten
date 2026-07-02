@@ -180,3 +180,94 @@ def test_enriched_rally_value_oos_calibrated_and_leakage_free():
     y = ev["striker_won"].to_numpy()
     assert abs(np.nanmean(oos) - y.mean()) < 0.03          # calibration
     assert abs(np.corrcoef(oos, y)[0, 1]) < 0.1            # pas de fuite
+
+
+# --- brier_score / reliability_table : diagnostics de calibration (J33) ----
+
+def _calibrated_context_events(n_matches=40, per_match=30, seed=0):
+    # Issue déterminée par le contexte (a=0.2, b=0.5, c=0.8) : un modèle bien
+    # spécifié doit retrouver ces taux, donc être bien calibré (Brier < 0.25).
+    rng = np.random.RandomState(seed)
+    probs = {"a": 0.2, "b": 0.5, "c": 0.8}
+    rows = []
+    for m in range(n_matches):
+        for _ in range(per_match):
+            ctx = rng.choice(list(probs))
+            rows.append(
+                {
+                    "match_id": f"m{m}",
+                    "ctx": ctx,
+                    "direction": rng.choice(pp.RALLY_DIR_VOCAB),
+                    "striker_won": float(rng.rand() < probs[ctx]),
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+def test_brier_score_beats_constant_baseline_when_context_informative():
+    ev = _calibrated_context_events()
+    model = av.fit_action_value(ev, ["ctx"], "direction", pp.RALLY_DIR_VOCAB, alpha=5.0, beta=5.0)
+    b = av.brier_score(model, ev)
+    # Brier d'une prédiction constante à la moyenne globale (~0.5) = 0.25 ;
+    # un contexte informatif doit faire mieux.
+    assert 0.0 <= b < 0.25
+
+
+def test_brier_score_near_baseline_when_uninformative():
+    rng = np.random.RandomState(1)
+    rows = [
+        {"match_id": f"m{m}", "ctx": rng.choice(["a", "b", "c"]),
+         "direction": rng.choice(pp.RALLY_DIR_VOCAB), "striker_won": float(rng.rand() < 0.5)}
+        for m in range(40) for _ in range(30)
+    ]
+    ev = pd.DataFrame(rows)
+    model = av.fit_action_value(ev, ["ctx"], "direction", pp.RALLY_DIR_VOCAB, alpha=5.0, beta=5.0)
+    b = av.brier_score(model, ev)
+    assert abs(b - 0.25) < 0.02
+
+
+def test_brier_score_empty_events_is_nan():
+    ev = pd.DataFrame(columns=["match_id", "ctx", "direction", "striker_won"])
+    model = av.fit_action_value(ev, ["ctx"], "direction", pp.RALLY_DIR_VOCAB)
+    assert np.isnan(av.brier_score(model, ev))
+
+
+def test_brier_score_is_leakage_free():
+    # Même scenario que test_cross_val_is_leakage_free : un match où le frappeur
+    # gagne systématiquement (y=1) ne doit pas artificiellement faire baisser le
+    # Brier via une prédiction ~1.0 apprise sur ses propres points.
+    rows = []
+    rows += [{"match_id": "A", "ctx": "d", "direction": "wide", "striker_won": 1.0}] * 12
+    for j in range(12):
+        rows += [{"match_id": f"B{j}", "ctx": "d", "direction": "wide", "striker_won": 1.0}] * 5
+        rows += [{"match_id": f"B{j}", "ctx": "d", "direction": "wide", "striker_won": 0.0}] * 5
+    ev = pd.DataFrame(rows)
+    model = av.fit_action_value(ev, ["ctx"], "direction", ("wide", "body", "t"), alpha=5.0, beta=5.0)
+    b = av.brier_score(model, ev, n_folds=5)
+    # Si le match A fuitait, sa prédiction OOS vaudrait ~1.0 (Brier quasi nul sur A).
+    # Hors-échantillon, elle doit rester proche de la population (~0.5) -> Brier notable.
+    assert b > 0.15
+
+
+def test_reliability_table_columns_and_bin_count():
+    ev = _calibrated_context_events()
+    model = av.fit_action_value(ev, ["ctx"], "direction", pp.RALLY_DIR_VOCAB, alpha=5.0, beta=5.0)
+    table = av.reliability_table(model, ev, n_bins=10)
+    assert list(table.columns) == ["mean_predicted", "mean_actual", "gap", "n"]
+    assert table["n"].sum() == len(ev)
+    assert len(table) <= 10
+
+
+def test_reliability_table_well_calibrated_small_gaps():
+    ev = _calibrated_context_events()
+    model = av.fit_action_value(ev, ["ctx"], "direction", pp.RALLY_DIR_VOCAB, alpha=5.0, beta=5.0)
+    table = av.reliability_table(model, ev, n_bins=5)
+    assert table["gap"].abs().max() < 0.1
+
+
+def test_reliability_table_empty_events():
+    ev = pd.DataFrame(columns=["match_id", "ctx", "direction", "striker_won"])
+    model = av.fit_action_value(ev, ["ctx"], "direction", pp.RALLY_DIR_VOCAB)
+    table = av.reliability_table(model, ev)
+    assert len(table) == 0
+    assert list(table.columns) == ["mean_predicted", "mean_actual", "gap", "n"]
