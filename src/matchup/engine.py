@@ -50,17 +50,24 @@ def _returner_baseline(model: PlayerModel) -> float:
 RETURN_CONTEXT = ["serve_side", "serve_num"]
 # Contexte d'échange = bande off/déf (aligné sur `player_model.RALLY_CONTEXT`).
 RALLY_CONTEXT = ["off_def_band"]
-# Seuil plancher par défaut d'une assertion AFFICHÉE (ADR-005 §2).
+# Seuil plancher par défaut d'une assertion AFFICHÉE. Garantit une demi-largeur
+# d'IC de Wilson d'au plus ≈±14.4 pts à 90% de confiance dans le régime de
+# win_rate observé (0.30-0.70) — dérivé, pas choisi à vue (ADR-005 §3, J36).
 DEFAULT_FLOOR = 30
 # Niveau de confiance par défaut de l'intervalle de Wilson (J34, ADR-005 §2/§3).
 DEFAULT_CONFIDENCE = 0.90
+# Nombre de tirages bootstrap par défaut pour l'IC de l'edge (J35, Efron 1979 §2).
+DEFAULT_N_BOOT = 1000
+# Graine par défaut du bootstrap (reproductibilité).
+DEFAULT_BOOT_SEED = 42
 
 # Colonnes génériques d'une assertion (un axe quelconque : service ou échange).
 _AXIS_COLS = [
     "block", "axis", "context", "attacker", "defender", "direction", "freq",
     "value_win_rate", "value_win_rate_lo", "value_win_rate_hi",
     "value_baseline", "value_baseline_lo", "value_baseline_hi",
-    "pop_edge", "edge", "impact", "n_action", "n_value", "below_floor",
+    "pop_edge", "edge", "edge_lo", "edge_hi", "edge_significant",
+    "impact", "n_action", "n_value", "below_floor",
 ]
 
 
@@ -88,6 +95,57 @@ def wilson_interval(k: int, n: int, confidence: float = DEFAULT_CONFIDENCE) -> t
     center = (p + z**2 / (2 * n)) / denom
     margin = z * math.sqrt(p * (1 - p) / n + z**2 / (4 * n**2)) / denom
     return max(0.0, center - margin), min(1.0, center + margin)
+
+
+def bootstrap_edge_ci(
+    win: float, n_value: int,
+    base: float, base_n: int,
+    pop_win: float, pop_n: int,
+    pop_base: float, pop_base_n: int,
+    confidence: float = DEFAULT_CONFIDENCE,
+    n_boot: int = DEFAULT_N_BOOT,
+    seed: int = DEFAULT_BOOT_SEED,
+) -> tuple[float, float]:
+    """IC bootstrap (percentile) sur `edge = (win − base) − (pop_win − pop_base)` (J35).
+
+    `edge` est une différence-de-différences de 4 proportions indépendantes
+    (cf. `_confront_axis`). Chaque proportion est ré-échantillonnée `n_boot`
+    fois avec remise ; pour des issues binaires, rééchantillonner `n` essais
+    Bernoulli(p̂) avec remise est DISTRIBUTIONNELLEMENT IDENTIQUE à tirer un
+    nombre de succès ~ Binomial(n, p̂) — c'est donc le bootstrap non paramétrique
+    exact pour une proportion, pas une approximation. `edge` est recalculé à
+    chaque tirage ; l'IC percentile résultant permet de juger si 0 est exclu
+    (edge significatif) plutôt que de présenter l'edge comme un avantage certain.
+
+    Réf. : Efron, B. (1979). *Bootstrap methods: Another look at the
+    jackknife*. Annals of Statistics, 7(1), 1–26. `docs/MATH_RIGOR.md` §2.
+
+    Args:
+        win, n_value: taux de victoire défensif et effectif de la cellule.
+        base, base_n: baseline du défenseur dans le contexte et effectif total.
+        pop_win, pop_n: taux de victoire de la population dans la cellule et effectif.
+        pop_base, pop_base_n: baseline de la population dans le contexte et effectif.
+        confidence: niveau de confiance visé (ex. 0.90 = IC à 90%).
+        n_boot: nombre de tirages bootstrap (≥ 500 recommandé, Efron 1979).
+        seed: graine du générateur (reproductibilité).
+
+    Returns:
+        Couple (borne basse, borne haute) de l'IC percentile sur `edge`.
+        `(nan, nan)` si un des effectifs est nul/négatif ou une proportion NaN.
+    """
+    counts = (n_value, base_n, pop_n, pop_base_n)
+    probs = (win, base, pop_win, pop_base)
+    if any(n <= 0 for n in counts) or any(math.isnan(p) for p in probs):
+        return float("nan"), float("nan")
+    rng = np.random.RandomState(seed)
+    win_b = rng.binomial(n_value, win, size=n_boot) / n_value
+    base_b = rng.binomial(base_n, base, size=n_boot) / base_n
+    pop_win_b = rng.binomial(pop_n, pop_win, size=n_boot) / pop_n
+    pop_base_b = rng.binomial(pop_base_n, pop_base, size=n_boot) / pop_base_n
+    edge_b = (win_b - base_b) - (pop_win_b - pop_base_b)
+    alpha = 1 - confidence
+    lo, hi = np.percentile(edge_b, [100 * alpha / 2, 100 * (1 - alpha / 2)])
+    return float(lo), float(hi)
 
 
 def _baseline_by_context(rv: pd.DataFrame, ctx_cols: list[str]) -> dict:
@@ -122,6 +180,7 @@ def _confront_axis(
     ctx_cols: list[str], attacker: str, defender: str, block: str, axis: str,
     min_action: int, min_value: int, min_freq: float, floor: int,
     confidence: float = DEFAULT_CONFIDENCE,
+    n_boot: int = DEFAULT_N_BOOT, boot_seed: int = DEFAULT_BOOT_SEED,
 ) -> pd.DataFrame:
     """Confronte la TENDANCE d'un attaquant à la FORCE défensive d'un adversaire.
 
@@ -148,11 +207,14 @@ def _confront_axis(
         min_freq: fréquence minimale de la direction.
         floor: seuil plancher d'affichage.
         confidence: niveau de confiance de l'IC de Wilson sur `value_win_rate`/
-            `value_baseline` (J34, `wilson_interval`).
+            `value_baseline` (J34, `wilson_interval`) ET de l'IC bootstrap sur
+            `edge` (J35, `bootstrap_edge_ci`).
+        n_boot, boot_seed: paramètres du bootstrap sur `edge` (J35).
 
     Returns:
-        DataFrame `_AXIS_COLS` (dont `value_win_rate_lo/hi` et
-        `value_baseline_lo/hi`, IC de Wilson), trié par `impact` décroissant.
+        DataFrame `_AXIS_COLS` (dont `value_win_rate_lo/hi`, `value_baseline_lo/hi`
+        (IC de Wilson) et `edge_lo/hi`, `edge_significant` (IC bootstrap, J35)),
+        trié par `impact` décroissant.
     """
     if len(profile) == 0 or len(defense) == 0:
         return pd.DataFrame(columns=_AXIS_COLS)
@@ -175,16 +237,26 @@ def _confront_axis(
             continue
         win = float(drow["win_rate"])
         base, base_n = player_base.get(ctx, (np.nan, 0))
+        pop_win, pop_n = np.nan, 0
         pop_edge = np.nan
+        pop_base_mean, pop_base_n = pop_base.get(ctx, (np.nan, 0))
         if pop_by_cell is not None and cell in pop_by_cell.index:
-            pop_mean, _ = pop_base.get(ctx, (np.nan, 0))
-            pop_edge = float(pop_by_cell.loc[cell, "win_rate"]) - pop_mean
+            pop_win = float(pop_by_cell.loc[cell, "win_rate"])
+            pop_n = int(pop_by_cell.loc[cell, "n"])
+            pop_edge = pop_win - pop_base_mean
         edge = (win - base) - pop_edge                 # avantage PROPRE au matchup
         win_lo, win_hi = wilson_interval(round(win * n_value), n_value, confidence)
         if base_n > 0 and not math.isnan(base):
             base_lo, base_hi = wilson_interval(round(base * base_n), int(base_n), confidence)
         else:
             base_lo, base_hi = float("nan"), float("nan")
+        edge_lo, edge_hi = bootstrap_edge_ci(
+            win, n_value, base, int(base_n), pop_win, pop_n, pop_base_mean, int(pop_base_n),
+            confidence, n_boot, boot_seed,
+        )
+        edge_significant = bool(
+            not math.isnan(edge_lo) and not math.isnan(edge_hi) and (edge_lo > 0 or edge_hi < 0)
+        )
         rows.append(
             {
                 "block": block, "axis": axis, "context": "/".join(map(str, ctx)),
@@ -193,7 +265,9 @@ def _confront_axis(
                 "value_win_rate_lo": win_lo, "value_win_rate_hi": win_hi,
                 "value_baseline": base,
                 "value_baseline_lo": base_lo, "value_baseline_hi": base_hi,
-                "pop_edge": pop_edge, "edge": edge, "impact": freq * edge,
+                "pop_edge": pop_edge, "edge": edge,
+                "edge_lo": edge_lo, "edge_hi": edge_hi, "edge_significant": edge_significant,
+                "impact": freq * edge,
                 "n_action": n_dir, "n_value": n_value, "below_floor": n_value < floor,
             }
         )
@@ -214,7 +288,8 @@ _SERVE_COLS = [
     "block", "context", "server", "returner", "serve_direction", "serve_freq",
     "entropy", "return_win_rate", "return_win_rate_lo", "return_win_rate_hi",
     "return_baseline", "return_baseline_lo", "return_baseline_hi",
-    "pop_edge", "edge", "impact", "n_serve", "n_return", "below_floor",
+    "pop_edge", "edge", "edge_lo", "edge_hi", "edge_significant",
+    "impact", "n_serve", "n_return", "below_floor",
 ]
 
 
@@ -222,6 +297,7 @@ def _confront(
     server: PlayerModel, returner: PlayerModel, block: str,
     min_serve: int, min_return: int, min_freq: float, floor: int = DEFAULT_FLOOR,
     confidence: float = DEFAULT_CONFIDENCE,
+    n_boot: int = DEFAULT_N_BOOT, boot_seed: int = DEFAULT_BOOT_SEED,
 ) -> pd.DataFrame:
     """Confronte les directions de service de `server` à la force de retour de `returner`.
 
@@ -231,7 +307,7 @@ def _confront(
     base = _confront_axis(
         server.serve_profile, returner.return_value, returner.return_value_pop,
         RETURN_CONTEXT, server.player, returner.player, block, "serve",
-        min_serve, min_return, min_freq, floor, confidence,
+        min_serve, min_return, min_freq, floor, confidence, n_boot, boot_seed,
     )
     if len(base) == 0:
         return pd.DataFrame(columns=_SERVE_COLS)
@@ -250,6 +326,7 @@ def _confront_rally(
     attacker: PlayerModel, defender: PlayerModel, block: str,
     min_attack: int, min_defense: int, min_freq: float, floor: int = DEFAULT_FLOOR,
     confidence: float = DEFAULT_CONFIDENCE,
+    n_boot: int = DEFAULT_N_BOOT, boot_seed: int = DEFAULT_BOOT_SEED,
 ) -> pd.DataFrame:
     """Confronte la tendance d'ÉCHANGE de `attacker` à la défense d'échange de `defender`.
 
@@ -260,7 +337,7 @@ def _confront_rally(
     return _confront_axis(
         attacker.rally_profile, defender.rally_defense, defender.rally_defense_pop,
         RALLY_CONTEXT, attacker.player, defender.player, block, "rally",
-        min_attack, min_defense, min_freq, floor, confidence,
+        min_attack, min_defense, min_freq, floor, confidence, n_boot, boot_seed,
     )
 
 
@@ -343,6 +420,8 @@ def build_matchup(
     floor: int = DEFAULT_FLOOR,
     min_rally: int = 20,
     confidence: float = DEFAULT_CONFIDENCE,
+    n_boot: int = DEFAULT_N_BOOT,
+    boot_seed: int = DEFAULT_BOOT_SEED,
 ) -> Matchup:
     """Construit l'analyse de matchup complète X vs Y (service ET échange, J23).
 
@@ -355,16 +434,19 @@ def build_matchup(
         floor: seuil plancher d'AFFICHAGE des assertions (ADR-005 §2).
         min_rally: effectif minimal de coups de fond (tendance et défense).
         confidence: niveau de confiance de l'IC de Wilson sur chaque
-            `value_win_rate`/`value_baseline` affiché (J34).
+            `value_win_rate`/`value_baseline` affiché (J34) ET de l'IC
+            bootstrap sur chaque `edge` (J35).
+        n_boot: nombre de tirages bootstrap sur `edge` (J35).
+        boot_seed: graine du bootstrap (reproductibilité).
 
     Returns:
         `Matchup` : zones d'exploitation et risques de SERVICE et d'ÉCHANGE,
         fragilité de X sous pression et capacité de retour de Y.
     """
-    exploit = _confront(model_y, model_x, "exploit", min_serve, min_return, min_freq, floor, confidence)
-    risks = _confront(model_x, model_y, "risk", min_serve, min_return, min_freq, floor, confidence)
-    exploit_rally = _confront_rally(model_y, model_x, "exploit", min_rally, min_rally, min_freq, floor, confidence)
-    risks_rally = _confront_rally(model_x, model_y, "risk", min_rally, min_rally, min_freq, floor, confidence)
+    exploit = _confront(model_y, model_x, "exploit", min_serve, min_return, min_freq, floor, confidence, n_boot, boot_seed)
+    risks = _confront(model_x, model_y, "risk", min_serve, min_return, min_freq, floor, confidence, n_boot, boot_seed)
+    exploit_rally = _confront_rally(model_y, model_x, "exploit", min_rally, min_rally, min_freq, floor, confidence, n_boot, boot_seed)
+    risks_rally = _confront_rally(model_x, model_y, "risk", min_rally, min_rally, min_freq, floor, confidence, n_boot, boot_seed)
     return Matchup(
         player_x=model_x.player,
         player_y=model_y.player,

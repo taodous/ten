@@ -148,6 +148,16 @@ class ActionValueModel:
         V(a|c) = (Σ_{c,a} y + alpha·m_c) / (N_{c,a} + alpha)
     où y = `striker_won`, g = moyenne globale. Les cellules/contextes rares sont
     tirés vers leur niveau supérieur ; toutes les valeurs sont dans [0, 1].
+
+    `alpha=20, beta=50` (J37, `calibrate_alpha_beta`) : grid-search par
+    validation croisée (Brier hors-échantillon) sur données réelles (service ET
+    échange, 400 matchs) montre que le Brier varie de moins de 0.0001 pour
+    `alpha ∈ [10, 320]` — et que la combinaison gagnante CHANGE selon la graine
+    de répartition des plis (10, 40 ou 80 selon la graine testée), signe que ces
+    écarts sont du bruit d'échantillonnage, pas un optimum réel. Les valeurs
+    historiques sont donc CONSERVÉES, mais désormais justifiées par la donnée
+    plutôt que choisies à vue (MATH_RIGOR.md §1, Efron & Morris 1975). Détail
+    et grille complète : `docs/JOURNAL.md` J37.
     """
 
     def __init__(
@@ -166,8 +176,10 @@ class ActionValueModel:
             action_col: colonne de l'action a.
             actions: vocabulaire ordonné des actions.
             target: colonne d'issue binaire (frappeur gagne).
-            alpha: force de shrinkage des cellules vers la moyenne du contexte.
-            beta: force de shrinkage des contextes vers la moyenne globale.
+            alpha: force de shrinkage des cellules vers la moyenne du contexte
+                (défaut 20 — justifié empiriquement, cf. docstring de classe).
+            beta: force de shrinkage des contextes vers la moyenne globale
+                (défaut 50 — idem).
         """
         self.context_cols = list(context_cols)
         self.action_col = action_col
@@ -401,3 +413,65 @@ def reliability_table(
     )
     table["gap"] = table["mean_predicted"] - table["mean_actual"]
     return table[["mean_predicted", "mean_actual", "gap", "n"]]
+
+
+# --------------------------------------------------------------------------
+# J37 — Calibration empirique d'alpha/beta (grille × validation croisée)
+# --------------------------------------------------------------------------
+#
+# `alpha=20, beta=50` étaient fixés à la main (MATH_RIGOR.md §1). Option B
+# (pragmatique, retenue) : grid-search par validation croisée, en minimisant
+# le score de Brier hors-échantillon (J33) — la CALIBRATION, pas la seule
+# corrélation, car c'est elle qui légitime la lecture d'un edge en points de
+# probabilité (Efron & Morris 1975 justifient l'existence d'un optimum
+# dérivable des données ; on l'approche ici par recherche plutôt que par
+# formule fermée, pour rester dans le pipeline anti-fuite existant sans
+# nouveau solveur).
+
+# Grilles de recherche par défaut (encadrent la valeur historique 20/50).
+DEFAULT_ALPHA_GRID = (5.0, 10.0, 20.0, 40.0, 80.0)
+DEFAULT_BETA_GRID = (10.0, 25.0, 50.0, 100.0, 200.0)
+
+
+def calibrate_alpha_beta(
+    events: pd.DataFrame,
+    context_cols: list[str],
+    action_col: str,
+    actions: tuple[str, ...],
+    target: str = TARGET,
+    alpha_grid: tuple[float, ...] = DEFAULT_ALPHA_GRID,
+    beta_grid: tuple[float, ...] = DEFAULT_BETA_GRID,
+    n_folds: int = 5,
+    seed: int = 42,
+) -> tuple[float, float, pd.DataFrame]:
+    """Sélectionne `(alpha, beta)` par grille × validation croisée (J37).
+
+    Balaie `alpha_grid × beta_grid`, évalue chaque combinaison par
+    `brier_score` (hors-échantillon, même schéma anti-fuite que
+    `cross_val_values` — aucun nouveau risque de fuite), et retient la paire
+    de Brier minimal. Les modèles de la grille ne sont PAS `.fit()` avant
+    l'appel : `brier_score` ne lit que leurs hyperparamètres et refit par pli
+    en interne (cf. `_oos_predictions_and_outcomes`).
+
+    Args:
+        events: décisions (contexte + action + issue, avec `match_id`).
+        context_cols, action_col, actions, target: définition du modèle.
+        alpha_grid, beta_grid: valeurs candidates.
+        n_folds, seed: paramètres de la validation croisée.
+
+    Returns:
+        `(best_alpha, best_beta, grid)` — `grid` est le DataFrame
+        `alpha, beta, brier` complet, pour audit/traçabilité du choix (ne pas
+        se contenter du résultat : documenter pourquoi).
+    """
+    rows = []
+    for alpha in alpha_grid:
+        for beta in beta_grid:
+            model = ActionValueModel(context_cols, action_col, actions, target, alpha, beta)
+            rows.append({"alpha": alpha, "beta": beta, "brier": brier_score(model, events, n_folds, seed)})
+    grid = pd.DataFrame(rows)
+    valid = grid.dropna(subset=["brier"])
+    if len(valid) == 0:
+        return float(alpha_grid[0]), float(beta_grid[0]), grid
+    best = valid.loc[valid["brier"].idxmin()]
+    return float(best["alpha"]), float(best["beta"]), grid

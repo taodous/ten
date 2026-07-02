@@ -196,7 +196,7 @@ a pris ~150s pour 2 joueurs sur cet échantillon, dominé par le calcul
 point-par-point de `point_importance` (J32, `iterrows` non vectorisé) —
 signalé pour un futur jalon, pas corrigé ici.
 
-### J35 — Test de significativité (bootstrap) sur les `edge`
+### J35 — Test de significativité (bootstrap) sur les `edge` ✅
 **Fichiers** : `src/matchup/engine.py` (nouvelle fonction
 `bootstrap_edge_ci(...)`), tests associés.
 **Action** : IC bootstrap (percentile, ≥500 tirages, seed fixée) sur chaque
@@ -206,8 +206,23 @@ significatif" plutôt que de les présenter comme un avantage certain.
 rapport Federer vs Nadal (déjà utilisé comme cas de validation) est
 requalifié "non significatif" si son IC contient 0 — sinon documenter
 pourquoi tous les edges affichés sont robustes.
+**Résultat** : `bootstrap_edge_ci(win, n_value, base, base_n, pop_win, pop_n,
+pop_base, pop_base_n, confidence, n_boot=1000, seed=42)` — bootstrap non
+paramétrique EXACT (pas une approximation) : ré-échantillonner `n` essais
+Bernoulli(p̂) avec remise est distributionnellement identique à tirer
+Binomial(n, p̂), donc les 4 proportions qui composent `edge` sont chacune
+ré-échantillonnées via `np.random.binomial`, `edge` recalculé à chaque tirage,
+IC percentile. `_confront_axis` expose `edge_lo/hi` et `edge_significant`
+(True ssi l'IC exclut 0) ; le rapport annote `[avantage NON SIGNIFICATIF...]`
+quand `edge_significant` est faux, sans filtrer les lignes (transparence, pas
+suppression). Validation réelle (Djokovic vs Federer, 400 matchs) : sur 19
+assertions affichables (edge>0, n≥30), **18/19 sont requalifiées non
+significatives** une fois le bootstrap appliqué — seule l'assertion la plus
+large (n=69 vs n=154, edge +14.0 pts) survit. Constat honnête et important :
+le seuil `n≥30` (ADR-005) laisse passer beaucoup d'assertions dont l'edge
+n'est en réalité pas distinguable du bruit — motive directement J36.
 
-### J36 — Justifier le plancher `n≥30` par une marge d'erreur ciblée
+### J36 — Justifier le plancher `n≥30` par une marge d'erreur ciblée ✅
 **Fichiers** : `docs/ADR.md` (mise à jour ADR-005), `src/models/sequences.py`
 et `src/matchup/engine.py` (le plancher peut rester une constante, mais
 dérivée, pas choisie à vue).
@@ -217,8 +232,16 @@ si c'est une marge acceptable ou s'il faut relever le plancher.
 **Source** : Cohen (1988), §3. **Critère de succès** : ADR-005 mis à jour avec
 un chiffre de marge d'erreur explicite ("n≥30 garantit ±X points à 90% dans
 notre régime"), pas seulement "30 semble raisonnable".
+**Résultat** : demi-largeur de l'IC de Wilson à `n=30`, 90% de confiance, pire
+cas `p=0.5` → **±14.4 points**, sous la barre de ±15 pts visée — `n≥30` est
+donc CONSERVÉ (ADR-005 §3), avec la table complète (0.30→0.70) documentée.
+Nuance capitale découverte via J35 : ce plancher borne UNE proportion, pas la
+différence-de-différences `edge` (4 proportions composées) — d'où la
+répartition des rôles `n≥30` (filtre d'affichage) / `edge_significant`
+(filtre de lecture, J35). Test de régression liant la constante `DEFAULT_FLOOR`
+au calcul (`test_default_floor_bounds_wilson_half_width_to_target_margin`).
 
-### J37 — Calibrer alpha/beta empiriquement + preuve de l'identité SQ/VACC
+### J37 — Calibrer alpha/beta empiriquement + preuve de l'identité SQ/VACC ✅
 **Fichiers** : `src/models/action_value.py` (grille de recherche `alpha`/
 `beta` par validation croisée existante, ou dérivation Bayes empirique),
 `docs/SCIENCE.md` (ajout de la preuve algébrique §5 de ce document).
@@ -230,6 +253,19 @@ décomposition dans `SCIENCE.md`.
 leur justification ; tests de non-régression sur les jalons antérieurs
 (Shot_IQ ≥ 0, décomposition exacte) toujours verts ; preuve visible dans
 `SCIENCE.md`.
+**Résultat** : `calibrate_alpha_beta(...)` (Option B, grid-search × validation
+croisée minimisant le Brier hors-échantillon, réutilise `brier_score`/J33,
+aucun nouveau solveur) implémenté et testé. Sur données réelles (service +
+échange, 400 matchs) : le Brier varie de **moins de 0.0001** pour
+`alpha ∈ [10, 320]`, et la combinaison "gagnante" de la grille **change selon
+la graine** de répartition des plis (10, 40 ou 80 selon la graine testée sur
+3 graines) — signature classique de bruit d'échantillonnage plutôt qu'un
+optimum réel. Conclusion honnête : **`alpha=20, beta=50` sont CONSERVÉS**,
+non pas parce qu'ils gagnent la grille, mais parce que la grille démontre
+qu'aucune valeur ne fait significativement mieux dans ce régime — la valeur
+historique est donc désormais justifiée par la donnée plutôt que choisie à
+vue. Preuve algébrique SQ=VACC−coût déjà présente dans `SCIENCE.md` (ajoutée
+en amont, réutilisée telle quelle ici).
 
 ---
 

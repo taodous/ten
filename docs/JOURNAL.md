@@ -221,3 +221,70 @@ l'estimation ponctuelle, se resserre avec `n`, s'élargit avec la confiance
 visée, cas limites (k=0, k=n, n=0), colonnes IC présentes sur les assertions
 réelles du moteur, `confidence` personnalisée propagée au libellé du rapport.
 170 tests.
+
+**J35 — Test de significativité bootstrap sur les edges** ✅ (`engine.py`, `report.py`)
+Un `edge` affiché ("+8.1 pts") ne disait jamais s'il était distinguable du
+bruit. `bootstrap_edge_ci(win, n_value, base, base_n, pop_win, pop_n, pop_base,
+pop_base_n, confidence, n_boot=1000, seed=42)` : bootstrap non paramétrique
+**exact** (pas une approximation) — ré-échantillonner `n` essais Bernoulli(p̂)
+avec remise est distributionnellement identique à tirer Binomial(n, p̂), donc
+les 4 proportions composant `edge` sont chacune ré-échantillonnées via
+`np.random.binomial`, `edge` recalculé à chaque tirage, IC percentile (Efron
+1979, `docs/MATH_RIGOR.md` §2). `_confront_axis` expose `edge_lo/hi` et
+`edge_significant` (True ssi l'IC exclut 0) ; le rapport annote
+`[avantage NON SIGNIFICATIF, l'IC bootstrap contient 0]` SANS filtrer la ligne
+(transparence, pas suppression — un edge non significatif reste visible mais
+correctement qualifié). Validation réelle (Djokovic vs Federer, 400 matchs) :
+sur 19 assertions affichables (edge>0, n≥30, seuil ADR-005), **18/19 sont
+requalifiées non significatives** une fois bootstrappées — seule l'assertion
+la plus large (n=69 vs n=154, edge +14.0 pts) survit. Constat honnête et
+important : le plancher `n≥30` filtre bien le bruit sur CHAQUE proportion
+individuelle mais ne garantit rien sur la significativité de leur combinaison
+en diff-in-diff — motive directement J36. Tests : IC contient/exclut 0 selon
+la force et l'effectif de l'edge (synthétique), se resserre avec `n`,
+déterministe à graine fixée, cas NaN, cohérence `edge_significant` ↔ IC,
+annotation présente/absente dans le rapport selon la significativité. 178 tests.
+
+**J36 — Justifier le plancher n≥30 par une marge d'erreur ciblée** ✅ (`docs/ADR.md`)
+`ADR-005` fixait `n≥30` sans jamais calculer la marge réelle malgré l'intention
+affichée (« à calibrer empiriquement »). Calcul (réutilise `wilson_interval`,
+J34) : demi-largeur de l'IC de Wilson à 90% de confiance, `n=30`, sur la plage
+de `win_rate` observée dans `ten` (0.30–0.70) → **±13.3 à ±14.4 points** (pire
+cas `p=0.5`). Conclusion : `n≥30` garantit une demi-largeur d'au plus ≈±14.4
+pts, sous la cible ±15 pts (Cohen 1988, `docs/MATH_RIGOR.md` §3) — le plancher
+est **conservé à 30**, désormais justifié par un chiffre plutôt qu'un « ça
+semble raisonnable ». Nuance capitale apportée par J35 : ce plancher borne la
+précision d'UNE proportion, pas celle de `edge` (différence-de-différences de
+4 proportions dont les incertitudes se composent) — d'où deux garde-fous
+complémentaires et non substituables : `n≥30` filtre l'AFFICHAGE (une
+assertion sous ce seuil n'est jamais montrée), `edge_significant` (J35) filtre
+la LECTURE (un edge affiché mais non significatif est annoté, pas présenté
+comme un avantage certain). ADR-005 §3 documente la table complète et cette
+répartition des rôles. Test de régression liant `DEFAULT_FLOOR` au calcul
+Wilson (échoue si la constante est changée sans recalibrer la marge). 180 tests.
+
+**J37 — Calibrer alpha/beta empiriquement + preuve SQ/VACC** ✅ (`action_value.py`)
+`alpha=20, beta=50` du shrinkage de `ActionValueModel` étaient fixés à la main
+(`docs/MATH_RIGOR.md` §1). `calibrate_alpha_beta(events, context_cols,
+action_col, actions, alpha_grid, beta_grid, n_folds, seed)` : Option B
+pragmatique — grid-search par validation croisée minimisant le score de Brier
+hors-échantillon (réutilise `brier_score`/J33, zéro nouveau solveur ; les
+modèles de la grille ne sont pas `.fit()` avant l'appel, `brier_score` ne lit
+que leurs hyperparamètres). Validation réelle (service + échange, 400 matchs,
+grille `alpha∈{10,20,40,80,160,320,640}`, `beta` fixé à 50) : le Brier varie de
+**moins de 0.0001** sur toute la plage `alpha∈[10,320]` (dégradation visible
+seulement à 640) ; en répétant la recherche sur 3 graines de répartition des
+plis, la combinaison "gagnante" **change à chaque fois** (10, 40 puis 80) —
+signature classique de bruit d'échantillonnage plutôt qu'un optimum réel.
+Conclusion honnête (même pattern qu'à J33 : documenter ce qui est vrai, pas
+forcer un résultat) : **`alpha=20, beta=50` sont CONSERVÉS**, non parce qu'ils
+gagnent la grille, mais parce que la grille démontre qu'aucune valeur ne fait
+mieux dans ce régime — désormais justifiés par la donnée plutôt que choisis à
+vue (Efron & Morris 1975). La preuve algébrique de l'identité
+`SQ_t = VACC_t − Shot_IQ_cost_t` était déjà présente dans `docs/SCIENCE.md`
+(ajoutée en amont de J32) ; réutilisée telle quelle, non dupliquée. Tests :
+forme et auto-cohérence de la grille (argmin exact), un fort shrinkage bat un
+shrinkage quasi nul quand l'action est du bruit pur (effet large et robuste,
+contrôle positif de la méthode), repli sur cas vide. Non-régression vérifiée :
+Shot_IQ ≥ 0 et décomposition SQ=VACC−coût toujours vertes. 183 tests —
+**Phase 5 « rigueur statistique » COMPLÈTE (J32→J37)**.

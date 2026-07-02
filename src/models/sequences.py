@@ -24,7 +24,10 @@ from src.models import action_value
 from src.models import player_policy as pp
 from src.models import shot_quality
 
-# Seuil plancher par défaut d'une assertion de séquence (ADR-005 §2).
+# Seuil plancher par défaut d'une assertion de séquence. Garantit une
+# demi-largeur d'IC de Wilson d'au plus ≈±14.4 pts à 90% de confiance dans le
+# régime de win_rate observé (0.30-0.70) — dérivé, pas choisi à vue
+# (ADR-005 §3, J36 ; `src/matchup/engine.wilson_interval`).
 DEFAULT_FLOOR = 30
 
 # Contexte enrichi porté par chaque coup d'une séquence (J17/J18/J19).

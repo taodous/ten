@@ -8,7 +8,7 @@
 > **Statut Phase 1 : ✅ COMPLÈTE (J6→J10).**
 > **Statut Phase 2 : ✅ COMPLÈTE (J11→J15).**
 > **Statut Phase 3 (enrichissement tactique) : ✅ COMPLÈTE (J16→J24).**
-> **Phase 5 (rigueur statistique, `docs/MATH_RIGOR.md`) : EN COURS (J32→J37, J34 fait).**
+> **Phase 5 (rigueur statistique, `docs/MATH_RIGOR.md`) : ✅ COMPLÈTE (J32→J37).**
 > **Prochaine phase (produit) : Phase 4 — Produit commercial (backlog, tracking + licence).**
 
 ---
@@ -203,6 +203,28 @@ globale** (séquences d'échange conditionnées au contexte, ADR-003/004/005).
 - [x] IC se resserre avec `n` (synthétique + réel) ; testé sur Djokovic vs Federer
       (1500 matchs) : format du rapport inchangé, IC affiché pour chaque situation. ✅ *(170 tests)*
 
+### J35 — Test de significativité bootstrap sur les edges (`engine.py`, `report.py`) ✅
+- [x] `bootstrap_edge_ci(...)` (bootstrap non paramétrique exact via Binomial,
+      ≥500 tirages, seed fixée) ; `edge_lo/hi`, `edge_significant` dans `_AXIS_COLS` ;
+      rapport annote `[avantage NON SIGNIFICATIF...]` sans filtrer les lignes.
+- [x] Validé réel (Djokovic vs Federer, 400 matchs) : **18/19** assertions affichables
+      (edge>0, n≥30) requalifiées non significatives une fois bootstrappées — motive J36. ✅ *(178 tests)*
+
+### J36 — Justifier le plancher n≥30 par une marge d'erreur ciblée (`docs/ADR.md`) ✅
+- [x] ADR-005 §3 : demi-largeur IC Wilson à n=30 (pire cas p=0.5) = ±14.4 pts à 90% —
+      sous la cible ±15 pts, plancher **conservé** ; table 0.30→0.70 documentée.
+- [x] Nuance J35 : le plancher borne une proportion, pas `edge` (diff-in-diff composée) —
+      rôles distincts n≥30 (affichage) / edge_significant (lecture). Test de régression liant
+      `DEFAULT_FLOOR` au calcul. ✅ *(180 tests)*
+
+### J37 — Calibrer alpha/beta empiriquement + preuve SQ/VACC (`action_value.py`) ✅
+- [x] `calibrate_alpha_beta(...)` (grid-search × CV, minimise Brier hors-échantillon,
+      réutilise `brier_score`/J33, zéro nouveau solveur).
+- [x] Réel (service+échange, 400 matchs) : Brier varie de <0.0001 pour alpha∈[10,320],
+      le "gagnant" change selon la graine (10/40/80) -> bruit, pas un optimum. `alpha=20,
+      beta=50` **conservés**, désormais justifiés par la donnée. Preuve SQ=VACC−coût déjà
+      dans `SCIENCE.md`. ✅ *(183 tests — Phase 5 rigueur statistique COMPLÈTE, J32→J37)*
+
 ---
 
 ## Backlog (au-delà des Phases 1-3)
@@ -291,3 +313,14 @@ _(Les jalons cochés sont datés ici au fil de l'eau.)_
   `return_win_rate`/`return_baseline` et `value_win_rate`/`value_baseline` du
   rapport, `Matchup.confidence` propagé. Validé réel (Djokovic vs Federer, 1500
   matchs) : format inchangé, IC resserré avec `n`. 170 tests verts.
+- 2026-07-02 — **J35 complété** : `bootstrap_edge_ci(...)` (bootstrap non
+  paramétrique exact via Binomial) sur chaque `edge` ; rapport annote les edges
+  non significatifs sans les filtrer. Réel (Djokovic vs Federer, 400 matchs) :
+  18/19 assertions affichables requalifiées non significatives. 178 tests verts.
+- 2026-07-02 — **J36 complété** : ADR-005 §3 — n≥30 garantit ±14.4 pts d'IC
+  Wilson à 90% (pire cas p=0.5), sous la cible ±15 pts ; plancher conservé,
+  nuance sur la composition d'incertitude de `edge` documentée. 180 tests verts.
+- 2026-07-02 — **J37 complété — Phase 5 COMPLÈTE** : `calibrate_alpha_beta(...)`
+  (grid-search × CV, Brier). Réel : Brier varie de <0.0001 pour alpha∈[10,320],
+  gagnant instable selon la graine (bruit) -> `alpha=20, beta=50` conservés,
+  désormais justifiés par la donnée. 183 tests verts.

@@ -342,3 +342,101 @@ def test_build_matchup_confidence_propagates_to_wider_interval():
     width90 = top90["return_win_rate_hi"] - top90["return_win_rate_lo"]
     width99 = top99["return_win_rate_hi"] - top99["return_win_rate_lo"]
     assert width99 > width90
+
+
+# --- J35 : bootstrap_edge_ci + significativité des edges ---------------------
+
+def test_bootstrap_edge_ci_contains_zero_for_weak_edge_small_sample():
+    # Edge modeste (5 pts), petits effectifs -> l'IC bootstrap doit contenir 0
+    # (l'avantage n'est pas distinguable du bruit d'échantillonnage).
+    lo, hi = engine.bootstrap_edge_ci(
+        win=0.50, n_value=100, base=0.40, base_n=200,
+        pop_win=0.45, pop_n=1000, pop_base=0.40, pop_base_n=1000,
+    )
+    assert lo < 0.0 < hi
+
+
+def test_bootstrap_edge_ci_excludes_zero_for_strong_edge_large_sample():
+    # Edge net (15 pts) sur de gros effectifs -> l'IC bootstrap doit exclure 0.
+    lo, hi = engine.bootstrap_edge_ci(
+        win=0.65, n_value=5000, base=0.40, base_n=5000,
+        pop_win=0.40, pop_n=5000, pop_base=0.40, pop_base_n=5000,
+    )
+    assert lo > 0.0
+
+
+def test_bootstrap_edge_ci_narrows_with_larger_sample():
+    lo_small, hi_small = engine.bootstrap_edge_ci(
+        win=0.55, n_value=50, base=0.40, base_n=50,
+        pop_win=0.40, pop_n=50, pop_base=0.40, pop_base_n=50,
+    )
+    lo_large, hi_large = engine.bootstrap_edge_ci(
+        win=0.55, n_value=2000, base=0.40, base_n=2000,
+        pop_win=0.40, pop_n=2000, pop_base=0.40, pop_base_n=2000,
+    )
+    assert (hi_large - lo_large) < (hi_small - lo_small)
+
+
+def test_bootstrap_edge_ci_deterministic_with_fixed_seed():
+    kwargs = dict(win=0.55, n_value=100, base=0.40, base_n=100,
+                  pop_win=0.40, pop_n=100, pop_base=0.40, pop_base_n=100)
+    a = engine.bootstrap_edge_ci(**kwargs, seed=7)
+    b = engine.bootstrap_edge_ci(**kwargs, seed=7)
+    c = engine.bootstrap_edge_ci(**kwargs, seed=8)
+    assert a == b
+    assert a != c
+
+
+def test_bootstrap_edge_ci_nan_when_missing_data():
+    lo, hi = engine.bootstrap_edge_ci(
+        win=float("nan"), n_value=0, base=0.4, base_n=0,
+        pop_win=0.4, pop_n=0, pop_base=0.4, pop_base_n=0,
+    )
+    assert np.isnan(lo) and np.isnan(hi)
+
+
+def test_confront_axis_exposes_bootstrap_edge_columns_and_significance():
+    x, y = _x_and_y()
+    mu = engine.build_matchup(x, y, min_serve=20, min_return=20, min_freq=0.15)
+    for col in ("edge_lo", "edge_hi", "edge_significant"):
+        assert col in mu.exploit.columns
+    top = mu.exploit.iloc[0]
+    assert top["edge_lo"] <= top["edge"] <= top["edge_hi"]
+    assert isinstance(bool(top["edge_significant"]), bool)
+    # Cohérence interne : significatif ssi l'IC exclut 0.
+    for r in mu.exploit.itertuples():
+        if pd.isna(r.edge_lo) or pd.isna(r.edge_hi):
+            assert not r.edge_significant
+        else:
+            assert bool(r.edge_significant) == (r.edge_lo > 0 or r.edge_hi < 0)
+
+
+# --- J36 : le plancher DEFAULT_FLOOR est dérivé d'une marge ciblée -----------
+
+def test_default_floor_bounds_wilson_half_width_to_target_margin():
+    # ADR-005 §3 : n>=DEFAULT_FLOOR garantit une demi-largeur d'IC de Wilson
+    # d'au plus ~15 pts à 90% de confiance sur la plage de win_rate observee
+    # (0.30-0.70). Ce test regarde le calcul en garde-fou de regression : si la
+    # marge documentee derive (constante changee sans mise a jour de l'ADR), il
+    # doit echouer.
+    n = engine.DEFAULT_FLOOR
+    for p in (0.30, 0.40, 0.50, 0.60, 0.70):
+        k = round(p * n)
+        lo, hi = engine.wilson_interval(k, n, confidence=0.90)
+        half_width_pts = 100 * (hi - lo) / 2
+        assert half_width_pts <= 15.0
+
+
+def test_default_floor_is_the_minimal_n_meeting_the_margin_at_worst_case():
+    # Le pire cas (p=0.5) doit repasser sous le seuil cible a n=DEFAULT_FLOOR
+    # mais pas au palier immediatement inferieur (n-10) : le plancher n'est pas
+    # choisi plus haut que necessaire.
+    n = engine.DEFAULT_FLOOR
+
+    def half_width(k_n, p=0.5):
+        k = round(p * k_n)
+        lo, hi = engine.wilson_interval(k, k_n, confidence=0.90)
+        return 100 * (hi - lo) / 2
+
+    assert half_width(n) <= 15.0
+    assert half_width(n - 10) > 15.0

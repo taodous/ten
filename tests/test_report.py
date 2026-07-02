@@ -107,3 +107,25 @@ def test_report_ci_label_reflects_custom_confidence():
     txt = report.generate_report(x, y, min_serve=20, min_return=20, min_freq=0.15, confidence=0.99)
     assert "IC99%" in txt
     assert "IC90%" not in txt
+
+
+# --- J35 : significativité bootstrap des edges dans le rapport ---------------
+
+def test_report_marks_nonsignificant_edge():
+    # Petits effectifs, edge modeste (5 pts) -> au moins une situation marquée
+    # non significative (l'IC bootstrap contient 0) plutôt que présentée comme
+    # un avantage certain.
+    x, y = _x_and_y()
+    txt = report.generate_report(x, y, min_serve=20, min_return=20, min_freq=0.15)
+    assert "NON SIGNIFICATIF" in txt
+
+
+def test_report_does_not_mark_significant_edge():
+    # Edge net (15 pts) sur de gros effectifs -> aucune mention "non significatif".
+    pop = {"body": (0.45, 5000), "wide": (0.35, 5000)}
+    x = _model("X", serve_dirs={"body": (0.5, 300), "wide": (0.5, 300)},
+               return_rates={"body": (0.70, 3000), "wide": (0.30, 3000)}, pop_rates=pop)
+    y = _model("Y", serve_dirs={"body": (0.5, 300), "wide": (0.5, 300)},
+               return_rates={"body": (0.75, 3000), "wide": (0.35, 3000)}, pop_rates=pop)
+    txt = report.generate_report(x, y, min_serve=20, min_return=20, min_freq=0.15)
+    assert "NON SIGNIFICATIF" not in txt

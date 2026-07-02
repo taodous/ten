@@ -137,6 +137,42 @@ cellules dupliquées (J16).
 assertion affichée ne repose sur un échantillon trop faible — exigence déjà flaggée
 (« robustness thresholds à définir avant génération de rapport »).
 
+### §3 — `n≥30` justifié par une marge d'erreur ciblée (J36, juillet 2026)
+
+**Constat initial** (`docs/MATH_RIGOR.md` §3) : `n≥30` était un chiffre rond,
+jamais calibré contre une marge d'erreur explicite malgré l'intention affichée
+ci-dessus (« à calibrer empiriquement »).
+
+**Calcul** (réutilise `wilson_interval`, J34). Demi-largeur de l'IC de Wilson à
+90% de confiance, `n=30`, sur la plage de `win_rate` typiquement observée dans
+`ten` (0.30–0.70, cellules de service et d'échange) :
+
+| `win_rate` | 0.30 | 0.40 | 0.50 (pire cas) | 0.60 | 0.70 |
+|---|---|---|---|---|---|
+| demi-largeur IC90% à n=30 | ±13.3 pts | ±14.1 pts | ±14.4 pts | ±14.1 pts | ±13.3 pts |
+
+**Conclusion : `n≥30` garantit une demi-largeur d'IC Wilson d'au plus ≈±14.4
+points à 90% de confiance dans le régime de `win_rate` observé chez `ten`** —
+sous la barre de ±15 points visée en §3 de `MATH_RIGOR.md`. C'est une marge
+acceptable pour lire une SEULE proportion (`value_win_rate` ou
+`value_baseline`) ; le plancher est **conservé à 30**, pas relevé (voir table
+`n` → marge : n=20 donne ±17.3 pts, n=50 donne ±11.3 pts — 30 est le point où
+la marge repasse sous ±15 pts sans sur-filtrer les contextes d'échange, plus
+rares que le service).
+
+**Nuance importante, découverte à J35** : ce plancher borne la précision
+d'UNE proportion, pas celle de `edge` = (win−base)−(pop_win−pop_base), une
+différence-de-différences de QUATRE proportions dont les incertitudes se
+composent. Sur le rapport réel Djokovic vs Federer (400 matchs), 18 des 19
+assertions passant le plancher `n≥30` avaient en réalité un IC bootstrap sur
+`edge` contenant 0 (`bootstrap_edge_ci`, J35) — le plancher filtre bien le
+bruit sur CHAQUE proportion individuelle, mais ne garantit RIEN sur la
+significativité de leur combinaison. D'où la répartition des rôles : `n≥30`
+reste le filtre d'AFFICHAGE (une assertion sous ce seuil n'est jamais montrée,
+quel que soit son edge) ; `edge_significant` (J35) est le filtre de LECTURE
+(un edge affiché mais non significatif est annoté, pas cité comme un avantage
+certain). Les deux sont nécessaires, aucun ne remplace l'autre.
+
 ## ADR-006 — I(s) continu et catégories de pression discrètes cohabitent (juillet 2026)
 
 **Statut** : ACCEPTÉE. Formalise le branchement de l'importance dans le pipeline (J32).

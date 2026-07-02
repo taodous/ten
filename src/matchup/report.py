@@ -53,6 +53,16 @@ def _ci(lo: float, hi: float, confidence: float) -> str:
     return f" [IC{100 * confidence:.0f}% {100 * lo:.0f}–{100 * hi:.0f}%]"
 
 
+def _significance(significant: bool) -> str:
+    """Marque un `edge` dont l'IC bootstrap contient 0 comme non significatif (J35).
+
+    Un edge non marqué reste présenté comme un avantage net ; un edge dont l'IC
+    contient 0 ne doit PAS être lu comme un avantage certain (Efron 1979,
+    `docs/MATH_RIGOR.md` §2).
+    """
+    return "" if significant else " [avantage NON SIGNIFICATIF, l'IC bootstrap contient 0]"
+
+
 def _predictability_label(entropy: float) -> str:
     """Qualifie la prévisibilité depuis l'entropie de π (max log2(3) ≈ 1.58)."""
     if pd.isna(entropy):
@@ -182,6 +192,7 @@ def _format_situations(df: pd.DataFrame, verb: str, top_n: int, confidence: floa
             f"(sa moyenne dans ce contexte : {_pct(r.return_baseline)}"
             f"{_ci(r.return_baseline_lo, r.return_baseline_hi, confidence)} ; "
             f"avantage net {_signed_pts(r.edge)} vs un retourneur moyen, n={int(r.n_return)})."
+            f"{_significance(r.edge_significant)}"
         )
     return out
 
@@ -202,6 +213,7 @@ def _format_rally(df: pd.DataFrame, verb: str, top_n: int, confidence: float) ->
             f"(vs {_pct(r.value_baseline)}{_ci(r.value_baseline_lo, r.value_baseline_hi, confidence)} "
             f"en moyenne, avantage net {_signed_pts(r.edge)}, contexte: échange depuis {band}, "
             f"n={int(r.n_value)})."
+            f"{_significance(r.edge_significant)}"
         )
     return out
 

@@ -271,3 +271,63 @@ def test_reliability_table_empty_events():
     table = av.reliability_table(model, ev)
     assert len(table) == 0
     assert list(table.columns) == ["mean_predicted", "mean_actual", "gap", "n"]
+
+
+# --- calibrate_alpha_beta : grid-search par validation croisée (J37) --------
+
+def test_calibrate_alpha_beta_grid_shape_and_self_consistency():
+    ev = _calibrated_context_events()
+    alpha_grid, beta_grid = (5.0, 20.0, 80.0), (10.0, 50.0)
+    best_alpha, best_beta, grid = av.calibrate_alpha_beta(
+        ev, ["ctx"], "direction", pp.RALLY_DIR_VOCAB,
+        alpha_grid=alpha_grid, beta_grid=beta_grid, n_folds=3,
+    )
+    assert len(grid) == len(alpha_grid) * len(beta_grid)
+    assert set(grid.columns) == {"alpha", "beta", "brier"}
+    assert best_alpha in alpha_grid and best_beta in beta_grid
+    # Auto-cohérence : (best_alpha, best_beta) doit être l'argmin exact de la grille.
+    row = grid[(grid["alpha"] == best_alpha) & (grid["beta"] == best_beta)].iloc[0]
+    assert row["brier"] == pytest.approx(grid["brier"].min())
+
+
+def test_calibrate_alpha_beta_strong_shrinkage_helps_when_action_is_pure_noise():
+    # Beaucoup de contextes, très peu de points par cellule (contexte x action),
+    # et l'action n'a AUCUN effet réel sur l'issue (bruit pur) -> un alpha faible
+    # sur-apprend le bruit de petites cellules, un alpha fort (proche de la
+    # moyenne du contexte, elle-même bien estimée) doit avoir un meilleur Brier.
+    rng = np.random.RandomState(0)
+    contexts = [f"c{i}" for i in range(15)]
+    ctx_prob = {c: rng.uniform(0.2, 0.8) for c in contexts}
+    rows = []
+    for m in range(60):
+        for _ in range(20):
+            ctx = rng.choice(contexts)
+            rows.append(
+                {
+                    "match_id": f"m{m}",
+                    "ctx": ctx,
+                    "direction": rng.choice(pp.RALLY_DIR_VOCAB),  # sans effet sur y
+                    "striker_won": float(rng.rand() < ctx_prob[ctx]),
+                }
+            )
+    ev = pd.DataFrame(rows)
+    best_alpha, _, grid = av.calibrate_alpha_beta(
+        ev, ["ctx"], "direction", pp.RALLY_DIR_VOCAB,
+        alpha_grid=(1.0, 200.0), beta_grid=(50.0,), n_folds=5,
+    )
+    # Le Brier au fort shrinkage doit être strictement meilleur (plus bas) que
+    # celui du shrinkage quasi nul.
+    weak = grid.loc[grid["alpha"] == 1.0, "brier"].iloc[0]
+    strong = grid.loc[grid["alpha"] == 200.0, "brier"].iloc[0]
+    assert strong < weak
+    assert best_alpha == 200.0
+
+
+def test_calibrate_alpha_beta_empty_events_falls_back_to_first_grid_value():
+    ev = pd.DataFrame(columns=["match_id", "ctx", "direction", "striker_won"])
+    best_alpha, best_beta, grid = av.calibrate_alpha_beta(
+        ev, ["ctx"], "direction", pp.RALLY_DIR_VOCAB,
+        alpha_grid=(5.0, 20.0), beta_grid=(10.0, 50.0),
+    )
+    assert best_alpha == 5.0 and best_beta == 10.0
+    assert grid["brier"].isna().all()
