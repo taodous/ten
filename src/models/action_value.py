@@ -201,33 +201,82 @@ class ActionValueModel:
             Le modèle entraîné (`self`).
         """
         y = pd.to_numeric(events[self.target], errors="coerce")
-        self.global_ = float(y.mean()) if len(y) else 0.5
+        global_ = float(y.mean()) if len(y) else 0.5
+        if not len(events):
+            return self._apply_shrinkage(global_, {}, {})
 
-        # Moyenne par contexte (rétrécie vers le global).
-        self.context_mean_ = {}
-        if len(events):
-            ctx_grp = events.groupby(self.context_cols, dropna=False)[self.target].agg(
-                ["sum", "count"]
-            )
-            for key, row in ctx_grp.iterrows():
-                ctx = _as_tuple(key)
-                self.context_mean_[ctx] = (row["sum"] + self.beta * self.global_) / (
-                    row["count"] + self.beta
-                )
+        # Sommes/effectifs par contexte et par cellule (contexte × action).
+        ctx_grp = events.groupby(self.context_cols, dropna=False)[self.target].agg(
+            ["sum", "count"]
+        )
+        cell_grp = events.groupby(self.context_cols + [self.action_col], dropna=False)[
+            self.target
+        ].agg(["sum", "count"])
+        ctx_counts = {_as_tuple(k): (r["sum"], r["count"]) for k, r in ctx_grp.iterrows()}
+        cell_counts = {_as_tuple(k): (r["sum"], r["count"]) for k, r in cell_grp.iterrows()}
+        return self._apply_shrinkage(global_, ctx_counts, cell_counts)
 
-        # Valeur par cellule (contexte × action), rétrécie vers la moyenne du contexte.
+    def fit_cells(
+        self, cells: pd.DataFrame, count_col: str = "n", rate_col: str = "win_rate"
+    ) -> "ActionValueModel":
+        """Estime V(a | s) depuis des cellules DÉJÀ agrégées (effectif + taux de succès).
+
+        Variante de `fit` pour le cas où seules les proportions par cellule sont
+        disponibles (moteur matchup, J39) plutôt que les décisions individuelles.
+        Reproduit EXACTEMENT le shrinkage cellule → contexte → global : une cellule
+        d'effectif `n` et de taux `p` contribue `p·n` succès sur `n` essais, comme
+        si on dépliait ses décisions une à une (`win_rate` = moyenne = `k/n` ⇒
+        `win_rate·n = k` exactement). Les cellules d'un même contexte sont d'abord
+        cumulées pour la moyenne de contexte.
+
+        Args:
+            cells: DataFrame (context_cols + action_col + effectif + taux).
+            count_col: colonne d'effectif de la cellule.
+            rate_col: colonne du taux de succès de la cellule (dans [0, 1]).
+
+        Returns:
+            Le modèle entraîné (`self`).
+        """
+        if len(cells) == 0:
+            return self._apply_shrinkage(0.5, {}, {})
+        df = cells[self.context_cols + [self.action_col]].copy()
+        df["_n"] = pd.to_numeric(cells[count_col], errors="coerce").to_numpy()
+        df["_s"] = pd.to_numeric(cells[rate_col], errors="coerce").to_numpy() * df["_n"]
+        tot = float(df["_n"].sum())
+        global_ = float(df["_s"].sum() / tot) if tot > 0 else 0.5
+
+        ctx_grp = df.groupby(self.context_cols, dropna=False)[["_s", "_n"]].sum()
+        cell_grp = df.groupby(self.context_cols + [self.action_col], dropna=False)[
+            ["_s", "_n"]
+        ].sum()
+        ctx_counts = {_as_tuple(k): (r["_s"], r["_n"]) for k, r in ctx_grp.iterrows()}
+        cell_counts = {_as_tuple(k): (r["_s"], r["_n"]) for k, r in cell_grp.iterrows()}
+        return self._apply_shrinkage(global_, ctx_counts, cell_counts)
+
+    def _apply_shrinkage(
+        self, global_: float, ctx_counts: dict, cell_counts: dict
+    ) -> "ActionValueModel":
+        """Applique le shrinkage à deux niveaux depuis des (somme, effectif) agrégés.
+
+        Cœur partagé par `fit` (événements individuels) et `fit_cells` (cellules
+        pré-agrégées) : les deux ne diffèrent que par la façon de calculer
+        `global_`, `ctx_counts` et `cell_counts`. Ne pas dupliquer la formule.
+
+        Args:
+            global_: moyenne globale (cible ultime du shrinkage).
+            ctx_counts: dict (tuple de contexte) -> (somme des succès, effectif).
+            cell_counts: dict (tuple contexte + action) -> (somme, effectif).
+        """
+        self.global_ = global_
+        self.context_mean_ = {
+            ctx: (s + self.beta * global_) / (c + self.beta)
+            for ctx, (s, c) in ctx_counts.items()
+        }
         self.value_ = {}
-        if len(events):
-            cell_grp = events.groupby(self.context_cols + [self.action_col], dropna=False)[
-                self.target
-            ].agg(["sum", "count"])
-            for key, row in cell_grp.iterrows():
-                key = _as_tuple(key)
-                ctx, action = key[:-1], key[-1]
-                m_c = self.context_mean_.get(ctx, self.global_)
-                self.value_[key] = (row["sum"] + self.alpha * m_c) / (
-                    row["count"] + self.alpha
-                )
+        for key, (s, c) in cell_counts.items():
+            ctx, action = key[:-1], key[-1]
+            m_c = self.context_mean_.get(ctx, global_)
+            self.value_[key] = (s + self.alpha * m_c) / (c + self.alpha)
         return self
 
     def value(self, context: tuple, action: str) -> float:

@@ -288,3 +288,39 @@ shrinkage quasi nul quand l'action est du bruit pur (effet large et robuste,
 contrôle positif de la méthode), repli sur cas vide. Non-régression vérifiée :
 Shot_IQ ≥ 0 et décomposition SQ=VACC−coût toujours vertes. 183 tests —
 **Phase 5 « rigueur statistique » COMPLÈTE (J32→J37)**.
+
+**J39 — Réduire la variance de `edge` par shrinkage avant bootstrap** ✅
+(`action_value.py`, `engine.py`, ADR-007 §1, `docs/EDGE_RELIABILITY.md` §2)
+`edge` = différence-de-différences de 4 proportions → 4 variances qui
+s'additionnent → IC bootstrap trop large (18/19 non significatifs à J35). Au
+lieu de bootstrapper des ratios bruts `k/n`, on RÉGULARISE d'abord les 4
+proportions par le même shrinkage empirique que `V(a|s)` (cellule → contexte →
+global, `alpha=20`/`beta=50` calibrés J37 — aucun nouvel estimateur). Deux
+briques : (1) `ActionValueModel.fit_cells(cells)` alimente le modèle depuis des
+cellules DÉJÀ agrégées (`n`, `win_rate`) — le moteur n'a que des proportions,
+pas les décisions individuelles — en reproduisant exactement `fit` sur
+événements dépliés (cœur commun `_apply_shrinkage`, testé) ; (2)
+`bootstrap_edge_ci(..., shrink=_EdgeShrinkage(...))` ré-applique le shrinkage à
+CHAQUE tirage (`p_shrunk = (k + force·ancre)/(n + force)`), ce qui propage la
+réduction de variance `(n/(n+force))²`. `_confront_axis` calcule `edge` sur les
+valeurs shrinkées ; les ratios BRUTS restent affichés (`value_win_rate`/
+`value_baseline` + IC Wilson, J34/J38 non touchés).
+**Résultat chiffré (Djokovic vs Federer, 400 matchs, RandomState(0), mêmes
+conditions que J35)** : edges affichables 19 → 20, **significatifs 1 → 2**
+(critère « augmente strictement » ✅). Avant : seul `ad/2nd T` (+14.0 pts,
+n=69) survivait ; après : `ad/2nd T` +11.9 pts [IC90% +3.8/+20.6] ET
+`deuce/2nd wide` +8.0 pts [IC +0.2/+16.0]. **Pas d'aplatissement** : les écarts
+tactiques réels restent lisibles (win shrinké 0.63 vs baseline 0.52 sur le T).
+**Effet secondaire assumé et documenté** : le shrinkage tirant la cellule
+joueur (petite) plus fort que la population (grande), le dé-biais structurel
+n'est plus une soustraction EXACTE — un motif purement structurel laisse un
+résidu d'edge des deux signes de ±1-2 pts au lieu de 0 pile. Ce résidu est petit
+et NON significatif, donc jamais lu comme un constat robuste : la
+significativité (J35), pas le signe de `edge`, est le garde-fou (test structurel
+réécrit en ce sens). Le 2ᵉ edge significatif (`deuce/2nd wide`, borne basse
++0.2 pt) est marginal — à surveiller si un contrôle des comparaisons multiples
+(Benjamini-Hochberg, `EDGE_RELIABILITY.md` §1) est ajouté. Tests : `fit_cells`
+== `fit` déplié + cas vide ; bootstrap shrinké resserre l'IC et tire l'edge vers
+0 ; `_confront_axis` shrinke l'edge sans toucher l'affichage brut ;
+non-régression `edge_significant ⇒ edge≠0` + signe cohérent (IC et win>base) ;
+test structurel adapté au nouveau garde-fou. 189 tests.

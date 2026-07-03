@@ -35,6 +35,7 @@ from statistics import NormalDist
 import numpy as np
 import pandas as pd
 
+from src.models import action_value as av
 from src.models.player_model import PlayerModel
 
 
@@ -97,6 +98,36 @@ def wilson_interval(k: int, n: int, confidence: float = DEFAULT_CONFIDENCE) -> t
     return max(0.0, center - margin), min(1.0, center + margin)
 
 
+@dataclass
+class _EdgeShrinkage:
+    """Ancres et forces de shrinkage pour bootstrapper `edge` sur des valeurs
+    RÉGULARISÉES plutôt que sur des ratios bruts `k/n` (J39, ADR-007 §1).
+
+    Chacune des 4 proportions de `edge` passe par le même shrinkage empirique que
+    `V(a|s)` (`ActionValueModel`, J37) : une cellule est tirée vers la moyenne de
+    son contexte (force `alpha`), un contexte vers la moyenne globale (force
+    `beta`). Les ancres (moyennes de contexte/globales) sont estimées sur des
+    échantillons bien plus grands que la cellule ; on les traite comme fixes dans
+    le bootstrap (plug-in empirique de Bayes), seule la cellule ré-échantillonnée
+    porte la variance — c'est là que le shrinkage la réduit (dénominateur `n+α`).
+
+    Attributes:
+        alpha: force cellule → contexte (s'applique à `win` et `pop_win`).
+        beta: force contexte → global (s'applique à `base` et `pop_base`).
+        win_anchor: moyenne de contexte du joueur (cible de `win`).
+        base_anchor: moyenne globale du joueur (cible de `base`).
+        pop_win_anchor: moyenne de contexte de la population (cible de `pop_win`).
+        pop_base_anchor: moyenne globale de la population (cible de `pop_base`).
+    """
+
+    alpha: float
+    beta: float
+    win_anchor: float
+    base_anchor: float
+    pop_win_anchor: float
+    pop_base_anchor: float
+
+
 def bootstrap_edge_ci(
     win: float, n_value: int,
     base: float, base_n: int,
@@ -105,6 +136,7 @@ def bootstrap_edge_ci(
     confidence: float = DEFAULT_CONFIDENCE,
     n_boot: int = DEFAULT_N_BOOT,
     seed: int = DEFAULT_BOOT_SEED,
+    shrink: "_EdgeShrinkage | None" = None,
 ) -> tuple[float, float]:
     """IC bootstrap (percentile) sur `edge = (win − base) − (pop_win − pop_base)` (J35).
 
@@ -117,17 +149,27 @@ def bootstrap_edge_ci(
     chaque tirage ; l'IC percentile résultant permet de juger si 0 est exclu
     (edge significatif) plutôt que de présenter l'edge comme un avantage certain.
 
+    Shrinkage (J39, ADR-007 §1). Si `shrink` est fourni, chaque proportion
+    ré-échantillonnée est RÉGULARISÉE avant de recomposer `edge` :
+    `p_shrunk = (k + force·ancre) / (n + force)`, où `k ~ Binomial(n, p̂)`. La
+    variance d'une proportion passe alors de `p̂(1−p̂)/n` à `n·p̂(1−p̂)/(n+force)²`,
+    soit une réduction d'un facteur `(n/(n+force))²` — c'est la réduction de
+    `Var(edge)` visée (`docs/EDGE_RELIABILITY.md` §2). Sans `shrink`, comportement
+    d'origine (ratios bruts, J35).
+
     Réf. : Efron, B. (1979). *Bootstrap methods: Another look at the
-    jackknife*. Annals of Statistics, 7(1), 1–26. `docs/MATH_RIGOR.md` §2.
+    jackknife*. Annals of Statistics, 7(1), 1–26. Efron & Morris (1975) pour le
+    shrinkage. `docs/MATH_RIGOR.md` §2, `docs/EDGE_RELIABILITY.md` §2.
 
     Args:
-        win, n_value: taux de victoire défensif et effectif de la cellule.
-        base, base_n: baseline du défenseur dans le contexte et effectif total.
-        pop_win, pop_n: taux de victoire de la population dans la cellule et effectif.
-        pop_base, pop_base_n: baseline de la population dans le contexte et effectif.
+        win, n_value: taux de victoire défensif BRUT et effectif de la cellule.
+        base, base_n: baseline BRUTE du défenseur dans le contexte et effectif total.
+        pop_win, pop_n: taux de victoire BRUT de la population dans la cellule et effectif.
+        pop_base, pop_base_n: baseline BRUTE de la population dans le contexte et effectif.
         confidence: niveau de confiance visé (ex. 0.90 = IC à 90%).
         n_boot: nombre de tirages bootstrap (≥ 500 recommandé, Efron 1979).
         seed: graine du générateur (reproductibilité).
+        shrink: ancres/forces de shrinkage (J39) ; `None` = ratios bruts (J35).
 
     Returns:
         Couple (borne basse, borne haute) de l'IC percentile sur `edge`.
@@ -138,11 +180,21 @@ def bootstrap_edge_ci(
     if any(n <= 0 for n in counts) or any(math.isnan(p) for p in probs):
         return float("nan"), float("nan")
     rng = np.random.RandomState(seed)
-    win_b = rng.binomial(n_value, win, size=n_boot) / n_value
-    base_b = rng.binomial(base_n, base, size=n_boot) / base_n
-    pop_win_b = rng.binomial(pop_n, pop_win, size=n_boot) / pop_n
-    pop_base_b = rng.binomial(pop_base_n, pop_base, size=n_boot) / pop_base_n
-    edge_b = (win_b - base_b) - (pop_win_b - pop_base_b)
+    win_b = rng.binomial(n_value, win, size=n_boot)
+    base_b = rng.binomial(base_n, base, size=n_boot)
+    pop_win_b = rng.binomial(pop_n, pop_win, size=n_boot)
+    pop_base_b = rng.binomial(pop_base_n, pop_base, size=n_boot)
+    if shrink is None:
+        win_v = win_b / n_value
+        base_v = base_b / base_n
+        pop_win_v = pop_win_b / pop_n
+        pop_base_v = pop_base_b / pop_base_n
+    else:
+        win_v = (win_b + shrink.alpha * shrink.win_anchor) / (n_value + shrink.alpha)
+        base_v = (base_b + shrink.beta * shrink.base_anchor) / (base_n + shrink.beta)
+        pop_win_v = (pop_win_b + shrink.alpha * shrink.pop_win_anchor) / (pop_n + shrink.alpha)
+        pop_base_v = (pop_base_b + shrink.beta * shrink.pop_base_anchor) / (pop_base_n + shrink.beta)
+    edge_b = (win_v - base_v) - (pop_win_v - pop_base_v)
     alpha = 1 - confidence
     lo, hi = np.percentile(edge_b, [100 * alpha / 2, 100 * (1 - alpha / 2)])
     return float(lo), float(hi)
@@ -195,6 +247,14 @@ def _confront_axis(
     sous-population (anti-doublons, J16). `below_floor` marque les assertions dont
     l'effectif défensif est sous le seuil plancher (à agréger mais NE PAS afficher).
 
+    J39 (ADR-007 §1) : les 4 termes de `edge` sont RÉGULARISÉS par le même
+    shrinkage que `V(a|s)` (`ActionValueModel.fit_cells`, alpha/beta J37) —
+    cellule → contexte → global — pour réduire `Var(edge)` (composée de 4
+    variances, `docs/EDGE_RELIABILITY.md` §1). `edge` et son IC bootstrap
+    (`bootstrap_edge_ci(..., shrink=...)`) reposent sur ces valeurs shrinkées ;
+    `value_win_rate`/`value_baseline` et leurs IC de Wilson restent les ratios
+    BRUTS observés (affichage inchangé, J34/J38).
+
     Args:
         profile: tendance de l'attaquant (ctx_cols + direction, n, n_group, freq).
         defense: force défensive du défenseur (ctx_cols + direction, n, win_rate).
@@ -223,6 +283,20 @@ def _confront_axis(
     player_base = _baseline_by_context(defense, ctx_cols)
     pop_base = _baseline_by_context(defense_pop, ctx_cols)
 
+    # J39 — shrinkage des 4 proportions de `edge` via le MÊME estimateur que
+    # V(a|s) (`ActionValueModel`, alpha/beta calibrés J37) : `win`/`pop_win` sont
+    # tirés vers la moyenne de leur contexte, `base`/`pop_base` (= moyennes de
+    # contexte) vers la moyenne globale. On alimente le modèle directement avec
+    # les cellules pré-agrégées (`fit_cells`). Les ratios bruts restent affichés
+    # (value_win_rate/value_baseline + IC de Wilson, J34/J38) ; seul `edge` — et
+    # son IC bootstrap — passe désormais par les valeurs régularisées (ADR-007 §1).
+    actions = tuple(sorted(set(defense["direction"].dropna())))
+    player_av = av.ActionValueModel(ctx_cols, "direction", actions).fit_cells(defense)
+    pop_av = (
+        av.ActionValueModel(ctx_cols, "direction", actions).fit_cells(defense_pop)
+        if pop_by_cell is not None else None
+    )
+
     rows = []
     for _, sp in profile.iterrows():
         ctx = tuple(sp[c] for c in ctx_cols)
@@ -235,24 +309,37 @@ def _confront_axis(
         n_value = int(drow["n"])
         if n_value < min_value:
             continue
-        win = float(drow["win_rate"])
+        win = float(drow["win_rate"])                  # brut (affichage + tirage bootstrap)
         base, base_n = player_base.get(ctx, (np.nan, 0))
+        win_s = player_av.value(ctx, direction)        # régularisé (edge)
+        base_s = player_av.context_mean_.get(ctx, player_av.global_)
         pop_win, pop_n = np.nan, 0
+        pop_win_s = np.nan
         pop_edge = np.nan
         pop_base_mean, pop_base_n = pop_base.get(ctx, (np.nan, 0))
+        pop_base_s = (
+            pop_av.context_mean_.get(ctx, pop_av.global_) if pop_av is not None else np.nan
+        )
         if pop_by_cell is not None and cell in pop_by_cell.index:
             pop_win = float(pop_by_cell.loc[cell, "win_rate"])
             pop_n = int(pop_by_cell.loc[cell, "n"])
-            pop_edge = pop_win - pop_base_mean
-        edge = (win - base) - pop_edge                 # avantage PROPRE au matchup
+            pop_win_s = pop_av.value(ctx, direction)
+            pop_edge = pop_win_s - pop_base_s          # dé-biais structurel régularisé
+        edge = (win_s - base_s) - pop_edge             # avantage PROPRE au matchup (shrinké)
         win_lo, win_hi = wilson_interval(round(win * n_value), n_value, confidence)
         if base_n > 0 and not math.isnan(base):
             base_lo, base_hi = wilson_interval(round(base * base_n), int(base_n), confidence)
         else:
             base_lo, base_hi = float("nan"), float("nan")
+        shrink = _EdgeShrinkage(
+            alpha=player_av.alpha, beta=player_av.beta,
+            win_anchor=base_s, base_anchor=player_av.global_,
+            pop_win_anchor=pop_base_s,
+            pop_base_anchor=(pop_av.global_ if pop_av is not None else np.nan),
+        )
         edge_lo, edge_hi = bootstrap_edge_ci(
             win, n_value, base, int(base_n), pop_win, pop_n, pop_base_mean, int(pop_base_n),
-            confidence, n_boot, boot_seed,
+            confidence, n_boot, boot_seed, shrink=shrink,
         )
         edge_significant = bool(
             not math.isnan(edge_lo) and not math.isnan(edge_hi) and (edge_lo > 0 or edge_hi < 0)

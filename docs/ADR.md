@@ -205,3 +205,65 @@ seuil arbitraire ?
 
 **Justification.** Garde la lisibilité coach tout en débloquant une pondération continue
 des métriques par l'enjeu, sans introduire de seuil magique ni de second solveur.
+## ADR-007 — `edge` est une différence-de-différences : shrinkage + affichage à deux niveaux (juillet 2026)
+
+**Statut** : PARTIELLEMENT IMPLÉMENTÉE (point 1 livré à J39 ; points 2/3 en
+attente). Fait suite à la découverte J35 (voir ADR-005 §3) : 18/19 assertions
+du rapport Djokovic vs Federer, toutes au-dessus du plancher `n≥30`, avaient un
+IC bootstrap sur `edge` contenant 0.
+
+**Contexte.** `edge = (win − base) − (pop_win − pop_base)` combine 4
+proportions estimées indépendamment. En supposant ces erreurs à peu près
+indépendantes, la règle d'addition des variances implique que l'incertitude
+de `edge` est mécaniquement plus large que celle de chacun de ses termes
+pris isolément — jusqu'à ±25-30 points quand une seule proportion porte déjà
+±14.4 points à `n=30` (ADR-005 §3). Ce n'est pas un défaut de calcul : c'est
+une conséquence arithmétique de la définition de `edge`, retenue à J16 pour
+de bonnes raisons (nettoyer le biais de population). Détail quantifié dans
+`docs/EDGE_RELIABILITY.md`.
+
+**Décisions.**
+
+1. **Réduire la variance par shrinkage (J39)**, en réutilisant
+   `ActionValueModel` (déjà calibré à J37, Efron & Morris 1975) pour estimer
+   `win`/`base`/`pop_win`/`pop_base` au lieu de ratios bruts par cellule,
+   avant de bootstrapper. Vérifier que le nombre d'edges significatifs
+   augmente sans aplatir artificiellement les écarts tactiques réels.
+
+   **Implémenté (J39, 2026-07-03).** `ActionValueModel.fit_cells` régularise les
+   4 proportions depuis les cellules déjà agrégées (cellule→contexte→global,
+   `alpha=20`/`beta=50`) ; `_confront_axis` calcule `edge` sur ces valeurs
+   shrinkées et `bootstrap_edge_ci(..., shrink=...)` ré-applique le shrinkage à
+   chaque tirage (la variance d'une proportion passe de `p̂(1−p̂)/n` à
+   `n·p̂(1−p̂)/(n+force)²`). Les ratios BRUTS restent affichés (Wilson, J34/J38).
+   Résultat chiffré, Djokovic vs Federer, 400 matchs, mêmes conditions que J35 :
+   **edges significatifs 1 → 2** (avant : seul `ad/2nd T`, +14.0 pts, survivait ;
+   après : `ad/2nd T` +11.9 pts [IC 90% +3.8/+20.6] ET `deuce/2nd wide` +8.0 pts
+   [IC +0.2/+16.0] passent). Critère « augmente strictement » ✅, sans
+   aplatissement : les écarts tactiques réels restent lisibles (ex. win shrinké
+   0.63 vs baseline 0.52). **Effet secondaire assumé** : le dé-biais structurel
+   n'est plus une soustraction EXACTE (la cellule joueur, plus petite, est tirée
+   plus fort que la population) → un motif purement structurel laisse un résidu
+   d'edge des deux signes de l'ordre de ±1-2 pts au lieu de 0 pile. Ce résidu est
+   petit et NON significatif (son IC bootstrap contient 0), donc jamais lu comme
+   un constat robuste — la significativité (J35), pas le signe de `edge`, est
+   désormais le garde-fou contre la survente. Le second edge « significatif »
+   (`deuce/2nd wide`, IC borne basse +0.2 pt) est marginal : à surveiller si le
+   contrôle des comparaisons multiples (§1, Benjamini-Hochberg) est ajouté.
+
+2. **Séparer l'affichage en deux niveaux (J38)** : une section "constats
+   robustes" (`edge_significant=True` uniquement) mise en avant, et une
+   section "tendances à confirmer" pour le reste — sans supprimer
+   l'information non significative, seulement sans l'afficher au même niveau
+   de certitude.
+
+3. **Chaque nouvelle subdivision de contexte (plan J25-J31, vocabulaire
+   coach) doit être testée pour son effet sur le nombre d'assertions
+   significatives** avant d'être adoptée, puisqu'elle réduit mécaniquement
+   `n` par cellule et peut aggraver le problème diagnostiqué ici.
+
+**Justification.** Corrige à la source (variance) plutôt que seulement à
+l'affichage (annotation), tout en restant honnête pendant la transition :
+le rapport ne doit jamais présenter un edge non significatif comme un
+avantage certain, ni cacher l'information incertaine dont dispose déjà le
+pipeline.

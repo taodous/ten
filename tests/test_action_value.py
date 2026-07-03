@@ -76,6 +76,33 @@ def test_shrinkage_pulls_sparse_cell_toward_context():
     assert abs(v_t - m.context_mean_[("d", "1st")]) < 0.1
 
 
+# --- fit_cells : shrinkage depuis des cellules pré-agrégées (J39) ----------
+
+def test_fit_cells_matches_fit_on_expanded_events():
+    # `fit_cells` (cellules n/win_rate) doit reproduire EXACTEMENT `fit` sur les
+    # décisions dépliées : même moyenne globale, mêmes moyennes de contexte,
+    # mêmes valeurs de cellule (le moteur matchup n'a que des ratios agrégés, J39).
+    ev = _serve_events(80, 20, 30, 70)                 # wide 80/100, t 30/100
+    ctx, action = ["serve_side", "serve_num"], "direction"
+    m_ev = av.fit_action_value(ev, ctx, action, pp.SERVE_DIR_VOCAB, alpha=20.0, beta=50.0)
+
+    cells = ev.groupby(ctx + [action])["striker_won"].agg(n="size", win_rate="mean").reset_index()
+    m_cells = av.ActionValueModel(ctx, action, pp.SERVE_DIR_VOCAB, alpha=20.0, beta=50.0).fit_cells(cells)
+
+    assert m_cells.global_ == pytest.approx(m_ev.global_)
+    assert m_cells.context_mean_[("d", "1st")] == pytest.approx(m_ev.context_mean_[("d", "1st")])
+    for a in ("wide", "t"):
+        assert m_cells.value(("d", "1st"), a) == pytest.approx(m_ev.value(("d", "1st"), a))
+
+
+def test_fit_cells_empty_is_global_half():
+    m = av.ActionValueModel(["ctx"], "direction", ("wide", "t")).fit_cells(
+        pd.DataFrame(columns=["ctx", "direction", "n", "win_rate"])
+    )
+    assert m.global_ == pytest.approx(0.5)
+    assert m.value(("z",), "wide") == pytest.approx(0.5)
+
+
 # --- cross_val_values : ANTI-FUITE -----------------------------------------
 
 def test_cross_val_is_leakage_free():

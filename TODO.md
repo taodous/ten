@@ -225,6 +225,19 @@ globale** (séquences d'échange conditionnées au contexte, ADR-003/004/005).
       beta=50` **conservés**, désormais justifiés par la donnée. Preuve SQ=VACC−coût déjà
       dans `SCIENCE.md`. ✅ *(183 tests — Phase 5 rigueur statistique COMPLÈTE, J32→J37)*
 
+### J39 — Réduire la variance de `edge` par shrinkage avant bootstrap (`action_value.py`, `engine.py`) ✅
+- [x] `ActionValueModel.fit_cells(cells)` : shrinkage depuis des cellules déjà
+      agrégées (n, win_rate), cœur `_apply_shrinkage` partagé avec `fit` (zéro
+      nouvel estimateur, ADR-007 §1).
+- [x] `_confront_axis` calcule `edge` sur les 4 proportions SHRINKÉES ;
+      `bootstrap_edge_ci(..., shrink=_EdgeShrinkage(...))` ré-applique le
+      shrinkage à chaque tirage. Ratios bruts + IC Wilson d'affichage inchangés (J38).
+- [x] Non-régression : `edge_significant=True ⇒ edge≠0` et signe cohérent
+      (IC + win>base) ; test structurel adapté (garde-fou = significativité, pas signe).
+- **Critère de succès** : sur Djokovic vs Federer (400 matchs, conditions J35),
+      les edges significatifs augmentent strictement. ✅ *(1 → 2 ; pas d'aplatissement ;
+      résidu structurel ±1-2 pts non significatif documenté. 189 tests)*
+
 ---
 
 ## Backlog (au-delà des Phases 1-3)
@@ -324,3 +337,8 @@ _(Les jalons cochés sont datés ici au fil de l'eau.)_
   (grid-search × CV, Brier). Réel : Brier varie de <0.0001 pour alpha∈[10,320],
   gagnant instable selon la graine (bruit) -> `alpha=20, beta=50` conservés,
   désormais justifiés par la donnée. 183 tests verts.
+- 2026-07-03 — **J39 complété** : variance de `edge` réduite par shrinkage avant
+  bootstrap (`ActionValueModel.fit_cells` + `bootstrap_edge_ci(shrink=...)`,
+  ADR-007 §1). Djokovic vs Federer (400 matchs, conditions J35) : edges
+  significatifs **1 → 2**, sans aplatissement ; résidu structurel ±1-2 pts non
+  significatif assumé et documenté. 189 tests verts.

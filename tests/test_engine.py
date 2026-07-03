@@ -153,18 +153,28 @@ def test_returner_baseline_weighted():
 
 
 def test_structural_body_advantage_not_surfaced():
-    """Le corps mieux retourné par TOUT LE MONDE ne doit PAS remonter (artefact)."""
-    # X reproduit exactement l'avantage body de la population -> edge net = 0.
+    """Le corps mieux retourné par TOUT LE MONDE ne doit PAS remonter (artefact).
+
+    Avant J39 (ratios bruts), le dé-biais était une soustraction exacte : un
+    joueur reproduisant la population donnait `edge == 0` pile. Depuis J39, les
+    4 proportions sont régularisées (shrinkage cellule→contexte→global) ; comme
+    la cellule du joueur (n=100) est tirée plus fort vers sa moyenne que la
+    population (n=1000), la compensation n'est plus algébriquement exacte : elle
+    laisse un petit résidu des DEUX signes (±quelques dixièmes de point). Le
+    garde-fou contre la survente n'est donc plus `edge <= 0` mais la
+    NON-SIGNIFICATIVITÉ — un motif purement structurel reste petit et son IC
+    bootstrap contient 0, donc jamais lu comme un constat robuste (ADR-007 §1,
+    docs/EDGE_RELIABILITY.md §1)."""
     pop = {"body": (0.50, 1000), "wide": (0.30, 1000)}
     x = _model("X", serve_dirs={"body": (0.5, 60), "wide": (0.5, 60)},
                return_rates={"body": (0.50, 100), "wide": (0.30, 100)}, pop_rates=pop)
     y = _model("Y", serve_dirs={"body": (0.5, 60), "wide": (0.5, 60)},
                return_rates={"body": (0.50, 100), "wide": (0.30, 100)}, pop_rates=pop)
     mu = engine.build_matchup(x, y, min_serve=20, min_return=20, min_freq=0.15)
-    body = mu.exploit[mu.exploit["serve_direction"] == "body"].iloc[0]
-    assert body["edge"] == pytest.approx(0.0)
-    # Aucune opportunité à edge > 0 : l'avantage body était purement structurel.
-    assert (mu.exploit["edge"] <= 0).all()
+    # Résidu petit sur toutes les directions (pas d'avantage fabriqué de taille).
+    assert (mu.exploit["edge"].abs() < 0.05).all()
+    # AUCUN motif structurel n'est déclaré significatif : le garde-fou tient.
+    assert (~mu.exploit["edge_significant"]).all()
 
 
 def test_exploit_surfaces_attackable_direction():
@@ -440,3 +450,65 @@ def test_default_floor_is_the_minimal_n_meeting_the_margin_at_worst_case():
 
     assert half_width(n) <= 15.0
     assert half_width(n - 10) > 15.0
+
+
+# --- J39 : shrinkage de `edge` avant bootstrap (ADR-007 §1) ------------------
+
+def test_bootstrap_edge_ci_shrink_narrows_ci_vs_raw():
+    # Cellule `win` petite (n=30, variance dominante) : régulariser vers l'ancre
+    # de contexte doit RESSERRER l'IC de `edge` par rapport aux ratios bruts
+    # (Var passe de p(1-p)/n à n·p(1-p)/(n+alpha)²).
+    kw = dict(win=0.70, n_value=30, base=0.50, base_n=2000,
+              pop_win=0.50, pop_n=50000, pop_base=0.50, pop_base_n=50000)
+    lo_raw, hi_raw = engine.bootstrap_edge_ci(**kw)
+    shrink = engine._EdgeShrinkage(
+        alpha=20.0, beta=50.0, win_anchor=0.50, base_anchor=0.50,
+        pop_win_anchor=0.50, pop_base_anchor=0.50,
+    )
+    lo_s, hi_s = engine.bootstrap_edge_ci(**kw, shrink=shrink)
+    assert (hi_s - lo_s) < (hi_raw - lo_raw)
+
+
+def test_bootstrap_edge_ci_shrink_pulls_edge_toward_zero():
+    # Le shrinkage tire chaque proportion vers son ancre -> le centre de l'Ice de
+    # `edge` se rapproche de 0 (biais assumé, ADR-007 §1) : ici win=0.70 sur-jouée
+    # sur peu de données, ancres à 0.50.
+    kw = dict(win=0.70, n_value=30, base=0.50, base_n=2000,
+              pop_win=0.50, pop_n=50000, pop_base=0.50, pop_base_n=50000)
+    lo_raw, hi_raw = engine.bootstrap_edge_ci(**kw)
+    shrink = engine._EdgeShrinkage(
+        alpha=20.0, beta=50.0, win_anchor=0.50, base_anchor=0.50,
+        pop_win_anchor=0.50, pop_base_anchor=0.50,
+    )
+    lo_s, hi_s = engine.bootstrap_edge_ci(**kw, shrink=shrink)
+    assert abs((lo_s + hi_s) / 2) < abs((lo_raw + hi_raw) / 2)
+
+
+def test_confront_axis_uses_shrunk_edge_smaller_than_raw_did():
+    # Sur _x_and_y, la diff-in-diff BRUTE du body vaut (0.50-0.40)-(0.45-0.40)=0.05 ;
+    # l'edge régularisé reste positif (avantage réel préservé) mais est tiré vers 0.
+    x, y = _x_and_y()
+    mu = engine.build_matchup(x, y, min_serve=20, min_return=20, min_freq=0.15)
+    body = mu.exploit[mu.exploit["serve_direction"] == "body"].iloc[0]
+    assert 0.0 < body["edge"] < 0.05
+    # L'affichage reste le ratio BRUT (J38 non touché) : X retourne le body à 50%.
+    assert body["return_win_rate"] == pytest.approx(0.50)
+
+
+def test_edge_significant_implies_nonzero_and_coherent_sign():
+    # Non-régression J39 : un edge déclaré significatif est non nul, de signe
+    # cohérent avec le côté de son IC bootstrap, et correspond à une vraie
+    # sur-performance défensive (win > base).
+    pop = {"body": (0.45, 5000), "wide": (0.35, 5000)}
+    x = _model("X", serve_dirs={"body": (0.5, 300), "wide": (0.5, 300)},
+               return_rates={"body": (0.62, 800), "wide": (0.30, 800)}, pop_rates=pop)
+    y = _model("Y", serve_dirs={"body": (0.5, 300), "wide": (0.5, 300)},
+               return_rates={"body": (0.62, 800), "wide": (0.30, 800)}, pop_rates=pop)
+    mu = engine.build_matchup(x, y, min_serve=20, min_return=20, min_freq=0.15)
+    sig = mu.exploit[mu.exploit["edge_significant"]]
+    assert len(sig) >= 1                      # au moins un edge significatif construit
+    for r in sig.itertuples():
+        assert r.edge != 0.0
+        assert (r.edge > 0) == (r.edge_lo > 0)          # signe cohérent avec l'IC
+        if r.edge > 0:
+            assert r.return_win_rate > r.return_baseline  # cohérent avec win > base
