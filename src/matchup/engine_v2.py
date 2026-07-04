@@ -235,11 +235,10 @@ def _diagnose_axis(
                 "below_floor": below,
             }
         )
-    return (
-        pd.DataFrame(rows, columns=_DIAGNOSE_COLS)
-        .sort_values("gap", ascending=False)
-        .reset_index(drop=True)
-    )
+    out = pd.DataFrame(rows, columns=_DIAGNOSE_COLS)
+    for c in ("significant", "robust", "below_floor"):
+        out[c] = out[c].astype(bool)                 # dtype bool franc (négation sûre)
+    return out.sort_values("gap", ascending=False).reset_index(drop=True)
 
 
 def diagnose_absolute(
@@ -362,6 +361,8 @@ class MatchupV2:
         exploit / exploit_rally: assertions V1 (Y sert / attaque, X défend) +
             `gap*_Y` (service / échange), triées par `impact_v2`.
         risks / risks_rally: miroir (X sert / attaque, Y défend) + `gap*_X`.
+        x_pressure: fragilité de X sous pression (héritée de la V1, pour le Bloc 3).
+        y_return_baseline: taux de retour global de Y (capacité à créer la pression).
         floor: plancher d'affichage hérité de la V1.
         confidence: niveau de confiance des IC hérité de la V1.
     """
@@ -374,6 +375,8 @@ class MatchupV2:
     risks: pd.DataFrame
     exploit_rally: pd.DataFrame = field(default_factory=pd.DataFrame)
     risks_rally: pd.DataFrame = field(default_factory=pd.DataFrame)
+    x_pressure: dict = field(default_factory=dict)
+    y_return_baseline: float = float("nan")
     floor: int = ip.DEFAULT_FLOOR
     confidence: float = ip.DEFAULT_CONFIDENCE
 
@@ -384,6 +387,9 @@ def confront_two_stage(
     ideal_refs: IdealReferences,
     references,
     floor: int = ip.DEFAULT_FLOOR,
+    min_serve: int = 20,
+    min_return: int = 20,
+    min_rally: int = 20,
     min_freq: float = 0.15,
     confidence: float = ip.DEFAULT_CONFIDENCE,
     n_boot: int = ip.DEFAULT_N_BOOT,
@@ -409,8 +415,9 @@ def confront_two_stage(
         `MatchupV2` : diagnostics absolus + assertions V1 enrichies du `gap*`.
     """
     v1 = engine.build_matchup(
-        model_x, model_y, min_freq=min_freq, floor=floor,
-        confidence=confidence, n_boot=n_boot, boot_seed=seed, shrink_mode=shrink_mode,
+        model_x, model_y, min_serve=min_serve, min_return=min_return, min_rally=min_rally,
+        min_freq=min_freq, floor=floor, confidence=confidence, n_boot=n_boot,
+        boot_seed=seed, shrink_mode=shrink_mode,
     )
     fail_y = diagnose_absolute(model_y, ideal_refs, references, floor, confidence, n_boot, seed)
     fail_x = diagnose_absolute(model_x, ideal_refs, references, floor, confidence, n_boot, seed)
@@ -421,6 +428,7 @@ def confront_two_stage(
         risks=_attach_gap(v1.risks, fail_x, "serve"),
         exploit_rally=_attach_gap(v1.exploit_rally, fail_y, "rally"),
         risks_rally=_attach_gap(v1.risks_rally, fail_x, "rally"),
+        x_pressure=v1.x_pressure, y_return_baseline=v1.y_return_baseline,
         floor=floor, confidence=confidence,
     )
 
@@ -438,6 +446,6 @@ def displayable_v2(assertions: pd.DataFrame) -> pd.DataFrame:
     keep = (
         (assertions["edge"] > 0)
         & (assertions["gap_star"].fillna(0.0) > 0)
-        & (~assertions["below_floor"])
+        & (~assertions["below_floor"].astype(bool))
     )
     return assertions[keep].reset_index(drop=True)

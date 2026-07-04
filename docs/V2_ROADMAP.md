@@ -129,17 +129,25 @@ Ne pas modifier `engine.py` (V1 gelé) : nouveau module qui l'étend.
       *(5 tests J45, 225 verts ; `ad/2nd t` +10.4 pts significatif reste
       `two_stage_robust`, failles absolues de Federer `deuce/1st`/`neutre` robustes.)*
 
-### J46 — Rapport deux-étapes (`src/matchup/report_v2.py`, nouveau) ⬜
+### J46 — Rapport deux-étapes (`src/matchup/report_v2.py`, nouveau) ✅
 
-- [ ] Bloc 1 enrichi d'une sous-section **« Failles absolues de Y »** (sortie J43)
-      AVANT les zones d'exploitation, pour rendre le raisonnement en deux temps
-      lisible par le coach.
-- [ ] Blocs 2/3 : chaque assertion cite `gap*` (Y décide mal ici) ET la force de X
-      (X sait l'exploiter) — deux justifications, pas une.
-- [ ] Réutiliser la structure « constats robustes / tendances à confirmer » (ADR-007
-      §2 / J38) ; ne rien afficher sous plancher.
+- [x] Bloc 1 enrichi d'une sous-section **« Failles absolues de Y »**
+      (`render_absolute_weaknesses`, sortie J43/`fail_y`) AVANT les zones
+      d'exploitation, contexte traduit (côté deuce/ad × 1er/2e), sourcée `n` + statut.
+- [x] Blocs 2/3 : double justification par assertion — `gap*` (« décide sous l'optimal
+      … vs le joueur idéal », n + statut) ET force (« X le retourne … avantage net »,
+      IC Wilson + significativité). Bloc 3 miroir (`gap*_X` × force de Y) + pression.
+- [x] Structure **constats robustes** (`two_stage_robust`) / **tendances à confirmer**
+      dans chaque section ; `displayable_v2` n'affiche rien sous plancher ni sans levier.
+      Couche descriptive Bloc 1 + formateurs de base RÉUTILISÉS de `report.py` (V1).
+- [x] 5 tests (`tests/test_report_v2.py`) : traduction de contexte, failles absolues
+      sourcées, faille lue AVANT le Bloc 2, double justification présente, groupe
+      robuste/à-confirmer, message d'absence d'opportunité. 230 tests verts.
 - **Critère de succès** : rapport où on lit d'abord la faille absolue de Y, puis
-  pourquoi X est bien placé pour l'exploiter — chaque étape sourcée.
+  pourquoi X est bien placé pour l'exploiter — chaque étape sourcée. ✅
+      *(Réel, Djokovic vs Federer, 400 matchs : Bloc 1 liste les failles absolues de
+      Federer (deuce/1er +2.4 pts, échange neutre +2.0 pts, robustes) ; Bloc 2 constat
+      robuste = ad/2e T +10.4 pts, reste en « à confirmer » correctement annoté.)*
 
 ### J47 — Démo V2 bout-en-bout (`notebooks/06_matchup_v2.ipynb`) ⬜
 
