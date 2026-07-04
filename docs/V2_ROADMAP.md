@@ -103,19 +103,31 @@ Ne pas modifier `engine.py` (V1 gelé) : nouveau module qui l'étend.
       triées par gap, 7 robustes ; bande `filet` n=9 repliée niveau contexte, non
       robuste. 220 tests verts.)*
 
-### J45 — Étape B : croisement faille × force (`engine_v2.py`) ⬜
+### J45 — Étape B : croisement faille × force (`engine_v2.py`) ✅
 
-- [ ] `confront_two_stage(model_X, model_Y, ideal, references)` : pour chaque
-      faille `gap*_Y(s)`, mesurer la force de X dans le contexte symétrique et
-      composer l'`edge` V2 = fonction de (`gap*_Y`, force de X).
-- [ ] Conserver le dé-biais population + ancrage figé (J40) et le bootstrap (J35)
-      sur l'`edge` V2 ; `edge_significant` propagé.
-- [ ] Bloc 3 miroir (`gap*_X` × force de Y).
-- [ ] **Test comparatif V1↔V2** : sur Djokovic vs Federer (400 matchs), la V2 ne
-      produit pas moins de constats robustes que la V1 (ADR-008 §6.3) ; documenter
-      les divergences d'`edge` et leur interprétation.
+- [x] `confront_two_stage(model_X, model_Y, ideal_refs, references)` : pour chaque
+      assertion V1, la FORCE de X dans le contexte symétrique est son `edge` V1
+      (avantage défensif dé-biaisé) — REPRIS TEL QUEL (pas de recalcul) et croisé
+      avec `gap*_Y(s)` de l'étape A via `_attach_gap` : `impact_v2 = gap*_Y(s) × edge`
+      (combine « Y décide mal » ET « X sait punir », ADR-008 §2.3). Diagnostics
+      absolus `fail_y`/`fail_x` portés en amont dans `MatchupV2`.
+- [x] Dé-biais population + ancrage figé (J40) et bootstrap (J35) CONSERVÉS : l'edge
+      V2 EST l'edge V1, donc `edge_significant` est propagé sans être recalculé ni
+      assoupli. Un second drapeau `two_stage_robust = edge_significant ET gap* robuste`
+      qualifie le levier à deux temps sans jamais réduire les constats V1.
+- [x] Bloc 3 miroir (`gap*_X` × force de Y) ; `displayable_v2` (edge>0 ET gap*>0 ET
+      hors plancher).
+- [x] **Test comparatif V1↔V2** (réel, Djokovic vs Federer, 400 matchs) : V2 conserve
+      EXACTEMENT les constats robustes de V1 sur les 4 blocs (exploit 1=1, risks 0=0,
+      exploit_rally 1=1, risks_rally 0=0 ; toutes les lignes V1 préservées) — non-
+      régression garantie par construction. Interprétation des divergences : `gap*`
+      ne change pas la significativité mais RE-PONDÈRE l'impact (tri par `impact_v2`)
+      et gate `two_stage_robust` ; une zone où X est fort mais où Y décide déjà bien
+      (`gap*≈0`) est démotée (mécanisme couvert par test unitaire).
 - **Critère de succès** : listes exploit/risques V2 chiffrées, sourcées, au moins
-  aussi robustes que la V1, avec le diagnostic absolu explicite en amont.
+  aussi robustes que la V1, avec le diagnostic absolu explicite en amont. ✅
+      *(5 tests J45, 225 verts ; `ad/2nd t` +10.4 pts significatif reste
+      `two_stage_robust`, failles absolues de Federer `deuce/1st`/`neutre` robustes.)*
 
 ### J46 — Rapport deux-étapes (`src/matchup/report_v2.py`, nouveau) ⬜
 

@@ -29,15 +29,27 @@ IC bootstrap (`bootstrap_gap_ci`, J43) + un statut robuste / à-confirmer
 (ADR-007 §2). Rien n'est masqué ici : le filtrage d'AFFICHAGE est du ressort du
 rapport (J46).
 
-Jalon : J44 — Étape A du moteur deux-étapes.
+ÉTAPE B (J45). `confront_two_stage` croise chaque faille absolue (étape A) avec la
+FORCE de l'adversaire dans le contexte symétrique. La « force » réutilisée est
+exactement l'`edge` de la V1 (`engine.build_matchup`) — dé-biais population + ancrage
+figé (J40) et bootstrap de significativité (J35) INCHANGÉS, donc `edge_significant`
+propagé tel quel : par construction, la V2 ne produit pas MOINS de constats robustes
+que la V1 (ADR-008 §6.3). Le `gap*` de l'étape A vient RE-PONDÉRER l'impact
+(`impact_v2 = gap*_Y(s) × edge`, combinant « Y décide mal ici » ET « X sait punir »,
+ADR-008 §2.3) et QUALIFIER chaque zone (`two_stage_robust`), sans jamais assouplir le
+filtre de significativité de la V1.
+
+Jalons : J44 — Étape A (diagnostic absolu) ; J45 — Étape B (croisement faille × force).
 """
 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import pandas as pd
+
+from src.matchup import engine
 
 from src.models import action_value as av
 from src.models import ideal_player as ip
@@ -271,3 +283,161 @@ def diagnose_absolute(
     if len(out) == 0:
         return out
     return out.sort_values("gap", ascending=False).reset_index(drop=True)
+
+
+# --------------------------------------------------------------------------
+# J45 — Étape B : croisement faille × force de l'adversaire (ADR-008 §2.3)
+# --------------------------------------------------------------------------
+#
+# Chaque assertion V1 porte déjà la FORCE de X dans le contexte symétrique : son
+# `edge` = avantage défensif dé-biaisé (win − base) − (pop_win − pop_base), avec
+# ancrage population figé (J40) et significativité bootstrap (J35). La V2 ne
+# RECALCULE pas cette force — elle la reprend telle quelle (garantie ADR-008 §6.3 :
+# pas moins de constats robustes que la V1) et la CROISE avec le `gap*` de l'étape A :
+#
+#   impact_v2(s, dir) = gap*_Y(s) × edge(s, dir)      (Bloc 2, exploit : Y décide mal
+#                                                       ET X sait punir)
+#   two_stage_robust  = edge_significant ET gap*_Y(s) robuste
+#
+# Le Bloc 3 (risques) est le miroir exact : `gap*_X(s)` × force de Y. `edge_significant`
+# reste le juge de significativité (jamais assoupli) ; `gap*` ne fait que re-pondérer
+# l'impact et qualifier la lecture (une zone où X est fort mais où Y décide DÉJÀ bien,
+# `gap*≈0`, n'est pas un vrai levier à deux temps → `two_stage_robust=False`).
+
+# Colonnes ajoutées par le croisement à chaque assertion V1.
+_TWO_STAGE_COLS = ["gap_star", "gap_robust", "impact_v2", "two_stage_robust"]
+
+
+def _attach_gap(assertions: pd.DataFrame, failles: pd.DataFrame, axis: str) -> pd.DataFrame:
+    """Greffe le `gap*` du décideur sur des assertions V1 et compose l'impact V2.
+
+    Pour chaque assertion V1 (une ligne par contexte × direction), on retrouve le
+    `gap*` absolu du joueur qui DÉCIDE dans ce bloc (Y pour l'exploit, X pour le
+    risque) via son contexte `s`, puis on compose `impact_v2 = gap*(s) × edge` et le
+    drapeau `two_stage_robust = edge_significant ET gap* robuste`. Le libellé de
+    contexte des deux tables coïncide par construction (J44 aligne le grain
+    d'agrégation du `gap*` sur celui de la défense V1 : `serve_side/serve_num` pour
+    le service, `off_def_band` pour l'échange).
+
+    Args:
+        assertions: assertions V1 d'un bloc (exploit/risks, service ou échange),
+            avec au moins `context`, `edge`, `edge_significant`.
+        failles: sortie de `diagnose_absolute` pour le joueur qui décide (Y ou X).
+        axis: "serve" ou "rally" (sélectionne les failles du bon axe).
+
+    Returns:
+        Copie des assertions + `_TWO_STAGE_COLS`, triée par `impact_v2` décroissant.
+        Une assertion dont le contexte n'a pas de `gap*` diagnostiqué reçoit
+        `gap_star=NaN`, `gap_robust=False`, `impact_v2=0` (non exploitable à deux temps).
+    """
+    out = assertions.copy()
+    if len(out) == 0:
+        for c in _TWO_STAGE_COLS:
+            out[c] = pd.Series(dtype="bool" if "robust" in c else "float")
+        return out
+    sub = failles[failles["axis"] == axis] if len(failles) else failles
+    gap_map = dict(zip(sub["context"], sub["gap"])) if len(sub) else {}
+    rob_map = dict(zip(sub["context"], sub["robust"])) if len(sub) else {}
+    out["gap_star"] = out["context"].map(gap_map)
+    out["gap_robust"] = out["context"].map(rob_map).fillna(False).astype(bool)
+    out["impact_v2"] = out["gap_star"].fillna(0.0) * out["edge"]
+    out["two_stage_robust"] = out["edge_significant"].astype(bool) & out["gap_robust"]
+    return out.sort_values("impact_v2", ascending=False).reset_index(drop=True)
+
+
+@dataclass
+class MatchupV2:
+    """Analyse de matchup en DEUX étapes (ADR-008 §2.3), miroir V2 de `engine.Matchup`.
+
+    Porte, en amont, le diagnostic ABSOLU de chaque joueur (`fail_y`/`fail_x`,
+    étape A) — lisible sans adversaire — puis les assertions V1 de confrontation
+    ENRICHIES du `gap*` correspondant (étape B). Le rapport (J46) affichera d'abord
+    la faille absolue, puis pourquoi l'adversaire est bien placé pour l'exploiter.
+
+    Attributes:
+        player_x: joueur préparé.
+        player_y: adversaire.
+        fail_y: failles absolues de Y (`diagnose_absolute`), matière du Bloc 2.
+        fail_x: failles absolues de X, matière du Bloc 3.
+        exploit / exploit_rally: assertions V1 (Y sert / attaque, X défend) +
+            `gap*_Y` (service / échange), triées par `impact_v2`.
+        risks / risks_rally: miroir (X sert / attaque, Y défend) + `gap*_X`.
+        floor: plancher d'affichage hérité de la V1.
+        confidence: niveau de confiance des IC hérité de la V1.
+    """
+
+    player_x: str
+    player_y: str
+    fail_y: pd.DataFrame
+    fail_x: pd.DataFrame
+    exploit: pd.DataFrame
+    risks: pd.DataFrame
+    exploit_rally: pd.DataFrame = field(default_factory=pd.DataFrame)
+    risks_rally: pd.DataFrame = field(default_factory=pd.DataFrame)
+    floor: int = ip.DEFAULT_FLOOR
+    confidence: float = ip.DEFAULT_CONFIDENCE
+
+
+def confront_two_stage(
+    model_x: PlayerModel,
+    model_y: PlayerModel,
+    ideal_refs: IdealReferences,
+    references,
+    floor: int = ip.DEFAULT_FLOOR,
+    min_freq: float = 0.15,
+    confidence: float = ip.DEFAULT_CONFIDENCE,
+    n_boot: int = ip.DEFAULT_N_BOOT,
+    seed: int = ip.DEFAULT_BOOT_SEED,
+    shrink_mode: str = "pop",
+) -> MatchupV2:
+    """Matchup en deux étapes X vs Y (étape A diagnostic + étape B croisement, J45).
+
+    1. **Étape A** : `diagnose_absolute` pour Y (failles du Bloc 2) et pour X (Bloc 3).
+    2. **Confrontation V1** : `engine.build_matchup` fournit la force défensive
+       dé-biaisée (`edge`, `edge_significant`) de chaque camp — réutilisée TELLE QUELLE
+       (dé-biais pop J40 + bootstrap J35), ce qui garantit ADR-008 §6.3.
+    3. **Étape B** : `_attach_gap` greffe `gap*` et compose `impact_v2` / `two_stage_robust`.
+
+    Args:
+        model_x: joueur préparé (X). model_y: adversaire (Y).
+        ideal_refs: références idéales figées (`build_ideal_references`).
+        references: `MatchupReferences` (décisions de service de population).
+        floor, min_freq, confidence, n_boot, seed, shrink_mode: transmis à la V1
+            (`build_matchup`) et à `diagnose_absolute` (mêmes garde-fous).
+
+    Returns:
+        `MatchupV2` : diagnostics absolus + assertions V1 enrichies du `gap*`.
+    """
+    v1 = engine.build_matchup(
+        model_x, model_y, min_freq=min_freq, floor=floor,
+        confidence=confidence, n_boot=n_boot, boot_seed=seed, shrink_mode=shrink_mode,
+    )
+    fail_y = diagnose_absolute(model_y, ideal_refs, references, floor, confidence, n_boot, seed)
+    fail_x = diagnose_absolute(model_x, ideal_refs, references, floor, confidence, n_boot, seed)
+    return MatchupV2(
+        player_x=model_x.player, player_y=model_y.player,
+        fail_y=fail_y, fail_x=fail_x,
+        exploit=_attach_gap(v1.exploit, fail_y, "serve"),
+        risks=_attach_gap(v1.risks, fail_x, "serve"),
+        exploit_rally=_attach_gap(v1.exploit_rally, fail_y, "rally"),
+        risks_rally=_attach_gap(v1.risks_rally, fail_x, "rally"),
+        floor=floor, confidence=confidence,
+    )
+
+
+def displayable_v2(assertions: pd.DataFrame) -> pd.DataFrame:
+    """Assertions V2 affichables : levier à deux temps réel et au-dessus du plancher.
+
+    Miroir de `engine.displayable` (edge positif, hors plancher) DURCI par l'étape A :
+    on ne montre qu'une zone où l'adversaire décide effectivement mal (`gap_star > 0`)
+    ET où le camp est fort (`edge > 0`), au-dessus du plancher. La significativité fine
+    (`two_stage_robust`) reste portée par les colonnes, à l'appréciation du rapport.
+    """
+    if len(assertions) == 0:
+        return assertions
+    keep = (
+        (assertions["edge"] > 0)
+        & (assertions["gap_star"].fillna(0.0) > 0)
+        & (~assertions["below_floor"])
+    )
+    return assertions[keep].reset_index(drop=True)
