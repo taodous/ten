@@ -324,3 +324,31 @@ réécrit en ce sens). Le 2ᵉ edge significatif (`deuce/2nd wide`, borne basse
 0 ; `_confront_axis` shrinke l'edge sans toucher l'affichage brut ;
 non-régression `edge_significant ⇒ edge≠0` + signe cohérent (IC et win>base) ;
 test structurel adapté au nouveau garde-fou. 189 tests.
+
+**J40 — Ancrage joueur→population : dé-biais structurel EXACT restauré** ✅
+(`engine.py`, ADR-007 §1, `docs/EDGE_RELIABILITY.md` §2)
+Suite directe de l'effet secondaire de J39 (résidu structurel des deux signes).
+La cause était la CIBLE du shrinkage : en mode « self » (J39) le joueur est tiré
+vers SES propres moyennes et la population vers les SIENNES, chacune à sa force
+→ aucune compensation algébrique. Nouveau mode « pop » (défaut, `shrink_mode`
+paramétrable) : le JOUEUR est ancré vers la POPULATION (`win`→`pop_win`,
+`base`→`pop_base`) et la population est FIGÉE comme référence (non
+ré-échantillonnée, `_EdgeShrinkage.resample_pop=False`). Un motif purement
+structurel (joueur = population) redonne alors `edge = 0` EXACTEMENT — au point
+comme à chaque tirage bootstrap : `win_s = (n·pop_win + α·pop_win)/(n+α) =
+pop_win`. La garantie J16 est restaurée SANS perdre la réduction de variance de
+J39. Refacto : `_edge_and_shrink(mode, ...)` centralise le calcul des 4 valeurs
+régularisées + l'objet de shrinkage pour les deux modes ; `bootstrap_edge_ci`
+gagne le régime « population fixe » (les termes pop ne sont ni tirés ni
+régularisés). **Vérification (Djokovic vs Federer, self vs pop côte à côte,
+mêmes modèles)** : edges significatifs INCHANGÉS (pop n'ajoute pas de signal —
+sur vraies cellules `n≫α`, self≈pop) et AUCUN aplatissement (std des edges
+affichés ≈ identique). Sur un motif structurel synthétique : edge −0.0163 (self)
+→ **+0.000000** (pop), IC centré sur 0. **Compromis assumé** : en mode « pop »
+l'IC ignore formellement la variance d'échantillonnage de la population (traitée
+comme fixe) — négligeable car sa taille est 10-50× la cellule joueur. Le gain de
+J40 est donc de CORRECTION/interprétabilité (garantie J16 rétablie), pas de
+signal supplémentaire. Tests : dé-biais exact `edge≈0` en pop + résidu non nul en
+self + garde-fou (non-significativité) intact dans les deux modes ; test
+structurel J39 renforcé (assert `|edge|<1e-9`). Mode « self » conservé via
+`shrink_mode="self"`. 190 tests.

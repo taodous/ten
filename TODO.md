@@ -238,6 +238,19 @@ globale** (séquences d'échange conditionnées au contexte, ADR-003/004/005).
       les edges significatifs augmentent strictement. ✅ *(1 → 2 ; pas d'aplatissement ;
       résidu structurel ±1-2 pts non significatif documenté. 189 tests)*
 
+### J40 — Ancrage joueur→population : dé-biais structurel exact restauré (`engine.py`) ✅
+- [x] Nouveau mode `shrink_mode="pop"` (défaut) : le joueur est ancré vers la
+      POPULATION (`win`→`pop_win`, `base`→`pop_base`), population figée comme
+      référence (`_EdgeShrinkage.resample_pop=False`). Un motif structurel donne
+      `edge = 0` EXACTEMENT (garantie J16 restaurée), sans perdre la variance J39.
+- [x] Refacto `_edge_and_shrink(mode, ...)` (les 2 modes) ; `bootstrap_edge_ci`
+      gère le régime « population fixe ». Mode `self` (J39) conservé en option.
+- [x] Tests : dé-biais exact `|edge|<1e-9` en pop, résidu non nul en self,
+      garde-fou (non-significativité) intact dans les deux modes (190 tests).
+- **Critère de succès** : sur Djokovic vs Federer (self vs pop côte à côte), pas
+      de régression de significativité ni d'aplatissement. ✅ *(significatifs
+      inchangés ; motif structurel synthétique −0.0163 → +0.000000)*
+
 ---
 
 ## Backlog (au-delà des Phases 1-3)
@@ -342,3 +355,9 @@ _(Les jalons cochés sont datés ici au fil de l'eau.)_
   ADR-007 §1). Djokovic vs Federer (400 matchs, conditions J35) : edges
   significatifs **1 → 2**, sans aplatissement ; résidu structurel ±1-2 pts non
   significatif assumé et documenté. 189 tests verts.
+- 2026-07-03 — **J40 complété** : ancrage joueur→population (`shrink_mode="pop"`,
+  nouveau défaut) → dé-biais structurel EXACT restauré (motif structurel
+  −0.0163 → +0.000000), sans perdre la variance J39 ni ajouter de signal
+  (significatifs inchangés sur Djokovic vs Federer). Mode `self` (J39) conservé
+  en option. Compromis : population traitée comme référence fixe dans le
+  bootstrap (variance négligeable, taille 10-50× la cellule). 190 tests verts.

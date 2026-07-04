@@ -111,6 +111,20 @@ que la population) — petit et non significatif, donc neutralisé par le
 garde-fou de significativité (J35). Détail chiffré : ADR-007 §1, `JOURNAL.md`
 J39.
 
+**Raffiné (J40, 2026-07-03) — ancrage joueur→population.** L'effet de bord
+ci-dessus (résidu structurel) est supprimé en changeant la CIBLE du shrinkage :
+au lieu de tirer le joueur vers ses propres moyennes (mode "self"), on l'ancre
+vers la POPULATION (mode "pop", nouveau défaut) — `win`→`pop_win`, `base`→
+`pop_base` — et on fige la population comme référence non ré-échantillonnée. Un
+motif purement structurel (joueur = population) redonne `edge = 0` EXACTEMENT,
+tirage par tirage : la garantie algébrique de J16 est restaurée sans perdre la
+réduction de variance. Sur données réelles (Djokovic vs Federer, self vs pop
+côte à côte), le nombre d'edges significatifs est INCHANGÉ (sur vraies cellules
+`n≫α`, self≈pop) et il n'y a pas d'aplatissement ; le gain est de correction/
+interprétabilité, pas de signal supplémentaire. Compromis : l'IC ignore
+formellement la variance d'échantillonnage de la population (négligeable, taille
+10-50× la cellule joueur). Détail : ADR-007 §1, `JOURNAL.md` J40.
+
 ---
 
 ## 3. J38 — Refondre l'affichage du rapport autour de la significativité

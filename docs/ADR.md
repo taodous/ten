@@ -207,8 +207,9 @@ seuil arbitraire ?
 des métriques par l'enjeu, sans introduire de seuil magique ni de second solveur.
 ## ADR-007 — `edge` est une différence-de-différences : shrinkage + affichage à deux niveaux (juillet 2026)
 
-**Statut** : PARTIELLEMENT IMPLÉMENTÉE (point 1 livré à J39 ; points 2/3 en
-attente). Fait suite à la découverte J35 (voir ADR-005 §3) : 18/19 assertions
+**Statut** : PARTIELLEMENT IMPLÉMENTÉE (point 1 livré à J39, raffiné à J40 —
+ancrage joueur→population, dé-biais exact restauré ; points 2/3 en attente).
+Fait suite à la découverte J35 (voir ADR-005 §3) : 18/19 assertions
 du rapport Djokovic vs Federer, toutes au-dessus du plancher `n≥30`, avaient un
 IC bootstrap sur `edge` contenant 0.
 
@@ -250,6 +251,26 @@ de bonnes raisons (nettoyer le biais de population). Détail quantifié dans
    désormais le garde-fou contre la survente. Le second edge « significatif »
    (`deuce/2nd wide`, IC borne basse +0.2 pt) est marginal : à surveiller si le
    contrôle des comparaisons multiples (§1, Benjamini-Hochberg) est ajouté.
+
+   **Raffiné (J40, 2026-07-03) — ancrage joueur→population, dé-biais exact
+   restauré.** L'effet secondaire ci-dessus (résidu structurel des deux signes)
+   venait du choix d'ancrage « self » : joueur tiré vers SES moyennes, population
+   vers les SIENNES, chacune à sa propre force → pas de compensation algébrique.
+   Le mode « pop » (nouveau défaut, `shrink_mode="pop"`) ancre au contraire le
+   JOUEUR vers la POPULATION (`win`→`pop_win`, `base`→`pop_base`) et fige la
+   population comme référence non ré-échantillonnée. Un motif purement structurel
+   (joueur = population) redonne alors `edge = 0` EXACTEMENT — au point ET à chaque
+   tirage bootstrap : `win_s = (n·pop_win + α·pop_win)/(n+α) = pop_win`. La
+   garantie J16 est ainsi restaurée SANS perdre la réduction de variance.
+   Vérification (Djokovic vs Federer, mêmes modèles, self vs pop côte à côte) :
+   nombre d'edges significatifs **inchangé** (pop n'ajoute pas de signal sur
+   données réelles — sur vraies cellules `n≫α`, self≈pop) et **aucun
+   aplatissement** ; sur un motif structurel synthétique, l'edge passe de −0.0163
+   (self) à **+0.000000** (pop). Compromis assumé : en mode « pop » l'IC ignore
+   formellement l'incertitude d'échantillonnage de la population (traitée comme
+   fixe) — défendable car sa taille est 10-50× celle de la cellule joueur, sa
+   variance étant négligeable. Le mode « self » reste disponible via
+   `shrink_mode="self"`. Le garde-fou reste la significativité (J35).
 
 2. **Séparer l'affichage en deux niveaux (J38)** : une section "constats
    robustes" (`edge_significant=True` uniquement) mise en avant, et une

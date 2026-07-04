@@ -111,13 +111,30 @@ class _EdgeShrinkage:
     le bootstrap (plug-in empirique de Bayes), seule la cellule ré-échantillonnée
     porte la variance — c'est là que le shrinkage la réduit (dénominateur `n+α`).
 
+    Deux régimes d'ancrage (J39 puis J40) :
+      - `mode="self"` (J39) : `win`→moyenne de contexte du JOUEUR, `base`→moyenne
+        globale du joueur ; idem côté population. Chaque camp régularisé vers ses
+        propres moyennes → le dé-biais structurel devient APPROXIMATIF (la cellule
+        joueur, plus petite, est tirée plus fort que la cellule population).
+      - `mode="pop"` (J40) : le JOUEUR est ancré vers la POPULATION (`win`→`pop_win`,
+        `base`→`pop_base`) et la population est traitée comme référence FIXE
+        (`resample_pop=False`, non ré-échantillonnée). Un motif purement structurel
+        (joueur = population) s'annule alors EXACTEMENT, à chaque tirage bootstrap
+        comme au point : `win_s = (n·pop_win + α·pop_win)/(n+α) = pop_win`.
+
     Attributes:
-        alpha: force cellule → contexte (s'applique à `win` et `pop_win`).
-        beta: force contexte → global (s'applique à `base` et `pop_base`).
-        win_anchor: moyenne de contexte du joueur (cible de `win`).
-        base_anchor: moyenne globale du joueur (cible de `base`).
-        pop_win_anchor: moyenne de contexte de la population (cible de `pop_win`).
-        pop_base_anchor: moyenne globale de la population (cible de `pop_base`).
+        alpha: force cellule → ancre (s'applique à `win` et `pop_win`).
+        beta: force contexte → ancre (s'applique à `base` et `pop_base`).
+        win_anchor: cible de `win` (moyenne de contexte du joueur en "self",
+            `pop_win` en "pop").
+        base_anchor: cible de `base` (moyenne globale du joueur en "self",
+            `pop_base` en "pop").
+        pop_win_anchor: cible de `pop_win` (moyenne de contexte population).
+        pop_base_anchor: cible de `pop_base` (moyenne globale population).
+        resample_pop: si False (mode "pop"), les termes population NE sont PAS
+            ré-échantillonnés ni régularisés dans le bootstrap : ils restent fixés
+            à leur valeur brute (référence de grande taille, faible variance), ce
+            qui rend l'annulation structurelle exacte tirage par tirage.
     """
 
     alpha: float
@@ -126,6 +143,7 @@ class _EdgeShrinkage:
     base_anchor: float
     pop_win_anchor: float
     pop_base_anchor: float
+    resample_pop: bool = True
 
 
 def bootstrap_edge_ci(
@@ -192,8 +210,14 @@ def bootstrap_edge_ci(
     else:
         win_v = (win_b + shrink.alpha * shrink.win_anchor) / (n_value + shrink.alpha)
         base_v = (base_b + shrink.beta * shrink.base_anchor) / (base_n + shrink.beta)
-        pop_win_v = (pop_win_b + shrink.alpha * shrink.pop_win_anchor) / (pop_n + shrink.alpha)
-        pop_base_v = (pop_base_b + shrink.beta * shrink.pop_base_anchor) / (pop_base_n + shrink.beta)
+        if shrink.resample_pop:
+            pop_win_v = (pop_win_b + shrink.alpha * shrink.pop_win_anchor) / (pop_n + shrink.alpha)
+            pop_base_v = (pop_base_b + shrink.beta * shrink.pop_base_anchor) / (pop_base_n + shrink.beta)
+        else:
+            # Mode "pop" (J40) : population = référence fixe (non ré-échantillonnée)
+            # → l'annulation structurelle (`win` ancré vers `pop_win`) est exacte.
+            pop_win_v = pop_win
+            pop_base_v = pop_base
     edge_b = (win_v - base_v) - (pop_win_v - pop_base_v)
     alpha = 1 - confidence
     lo, hi = np.percentile(edge_b, [100 * alpha / 2, 100 * (1 - alpha / 2)])
@@ -227,12 +251,70 @@ def _baseline_by_context(rv: pd.DataFrame, ctx_cols: list[str]) -> dict:
     return out
 
 
+def _edge_and_shrink(
+    mode: str, ctx: tuple, direction: str,
+    win: float, n_value: int, base: float, base_n: int,
+    pop_win: float, pop_base_mean: float, has_pop: bool,
+    player_av: "av.ActionValueModel", pop_av: "av.ActionValueModel | None",
+) -> tuple:
+    """Régularise les 4 proportions de `edge` + prépare l'objet de shrinkage bootstrap.
+
+    Deux régimes (cf. `_EdgeShrinkage`) :
+      - "self" (J39) : chaque camp tiré vers SES propres moyennes (contexte via
+        `player_av`/`pop_av`, puis global). Dé-biais structurel approximatif.
+      - "pop"  (J40) : le JOUEUR est tiré vers la POPULATION (`win`→`pop_win`,
+        `base`→`pop_base`), population = référence FIXE. Un motif structurel
+        (joueur = population) donne alors `edge = 0` EXACTEMENT au point, et un IC
+        bootstrap centré sur 0 (`resample_pop=False`).
+
+    Returns:
+        `(win_s, base_s, pop_win_s, pop_base_s, pop_edge, edge, shrink)`.
+    """
+    alpha, beta = player_av.alpha, player_av.beta
+    if mode == "pop":
+        win_s = (win * n_value + alpha * pop_win) / (n_value + alpha) if has_pop else win
+        base_s = (
+            (base * base_n + beta * pop_base_mean) / (base_n + beta)
+            if has_pop and base_n > 0 and not math.isnan(base) and not math.isnan(pop_base_mean)
+            else base
+        )
+        pop_win_s, pop_base_s = pop_win, pop_base_mean      # référence brute (fixe)
+        pop_edge = (pop_win_s - pop_base_s) if has_pop else np.nan
+        edge = (win_s - base_s) - pop_edge if has_pop else np.nan
+        shrink = _EdgeShrinkage(
+            alpha=alpha, beta=beta,
+            win_anchor=(pop_win if has_pop else base_s),
+            base_anchor=(pop_base_mean if has_pop else base_s),
+            pop_win_anchor=pop_win, pop_base_anchor=pop_base_mean,
+            resample_pop=False,
+        )
+        return win_s, base_s, pop_win_s, pop_base_s, pop_edge, edge, shrink
+    # mode == "self" (J39 courant) — tirage vers les moyennes propres à chaque camp.
+    win_s = player_av.value(ctx, direction)
+    base_s = player_av.context_mean_.get(ctx, player_av.global_)
+    pop_base_s = pop_av.context_mean_.get(ctx, pop_av.global_) if pop_av is not None else np.nan
+    if has_pop and pop_av is not None:
+        pop_win_s = pop_av.value(ctx, direction)
+        pop_edge = pop_win_s - pop_base_s               # dé-biais structurel régularisé
+    else:
+        pop_win_s, pop_edge = np.nan, np.nan
+    edge = (win_s - base_s) - pop_edge                  # avantage PROPRE au matchup (shrinké)
+    shrink = _EdgeShrinkage(
+        alpha=alpha, beta=beta,
+        win_anchor=base_s, base_anchor=player_av.global_,
+        pop_win_anchor=pop_base_s,
+        pop_base_anchor=(pop_av.global_ if pop_av is not None else np.nan),
+    )
+    return win_s, base_s, pop_win_s, pop_base_s, pop_edge, edge, shrink
+
+
 def _confront_axis(
     profile: pd.DataFrame, defense: pd.DataFrame, defense_pop: pd.DataFrame,
     ctx_cols: list[str], attacker: str, defender: str, block: str, axis: str,
     min_action: int, min_value: int, min_freq: float, floor: int,
     confidence: float = DEFAULT_CONFIDENCE,
     n_boot: int = DEFAULT_N_BOOT, boot_seed: int = DEFAULT_BOOT_SEED,
+    shrink_mode: str = "pop",
 ) -> pd.DataFrame:
     """Confronte la TENDANCE d'un attaquant à la FORCE défensive d'un adversaire.
 
@@ -247,10 +329,13 @@ def _confront_axis(
     sous-population (anti-doublons, J16). `below_floor` marque les assertions dont
     l'effectif défensif est sous le seuil plancher (à agréger mais NE PAS afficher).
 
-    J39 (ADR-007 §1) : les 4 termes de `edge` sont RÉGULARISÉS par le même
-    shrinkage que `V(a|s)` (`ActionValueModel.fit_cells`, alpha/beta J37) —
-    cellule → contexte → global — pour réduire `Var(edge)` (composée de 4
-    variances, `docs/EDGE_RELIABILITY.md` §1). `edge` et son IC bootstrap
+    J39/J40 (ADR-007 §1) : les 4 termes de `edge` sont RÉGULARISÉS (alpha/beta
+    calibrés J37) pour réduire `Var(edge)` (composée de 4 variances,
+    `docs/EDGE_RELIABILITY.md` §1). Deux régimes via `shrink_mode` (`_EdgeShrinkage`) :
+    "self" (J39) tire chaque camp vers ses propres moyennes ; "pop" (J40, défaut)
+    ancre le JOUEUR vers la POPULATION et fige celle-ci — un motif purement
+    structurel redonne alors `edge = 0` EXACTEMENT (garantie J16 restaurée), sans
+    perdre la réduction de variance. `edge` et son IC bootstrap
     (`bootstrap_edge_ci(..., shrink=...)`) reposent sur ces valeurs shrinkées ;
     `value_win_rate`/`value_baseline` et leurs IC de Wilson restent les ratios
     BRUTS observés (affichage inchangé, J34/J38).
@@ -270,6 +355,7 @@ def _confront_axis(
             `value_baseline` (J34, `wilson_interval`) ET de l'IC bootstrap sur
             `edge` (J35, `bootstrap_edge_ci`).
         n_boot, boot_seed: paramètres du bootstrap sur `edge` (J35).
+        shrink_mode: "pop" (défaut, J40) ou "self" (J39) — cf. `_EdgeShrinkage`.
 
     Returns:
         DataFrame `_AXIS_COLS` (dont `value_win_rate_lo/hi`, `value_baseline_lo/hi`
@@ -311,32 +397,21 @@ def _confront_axis(
             continue
         win = float(drow["win_rate"])                  # brut (affichage + tirage bootstrap)
         base, base_n = player_base.get(ctx, (np.nan, 0))
-        win_s = player_av.value(ctx, direction)        # régularisé (edge)
-        base_s = player_av.context_mean_.get(ctx, player_av.global_)
         pop_win, pop_n = np.nan, 0
-        pop_win_s = np.nan
-        pop_edge = np.nan
         pop_base_mean, pop_base_n = pop_base.get(ctx, (np.nan, 0))
-        pop_base_s = (
-            pop_av.context_mean_.get(ctx, pop_av.global_) if pop_av is not None else np.nan
-        )
-        if pop_by_cell is not None and cell in pop_by_cell.index:
+        has_pop = pop_by_cell is not None and cell in pop_by_cell.index
+        if has_pop:
             pop_win = float(pop_by_cell.loc[cell, "win_rate"])
             pop_n = int(pop_by_cell.loc[cell, "n"])
-            pop_win_s = pop_av.value(ctx, direction)
-            pop_edge = pop_win_s - pop_base_s          # dé-biais structurel régularisé
-        edge = (win_s - base_s) - pop_edge             # avantage PROPRE au matchup (shrinké)
+        win_s, base_s, pop_win_s, pop_base_s, pop_edge, edge, shrink = _edge_and_shrink(
+            shrink_mode, ctx, direction, win, n_value, base, int(base_n),
+            pop_win, pop_base_mean, has_pop, player_av, pop_av,
+        )
         win_lo, win_hi = wilson_interval(round(win * n_value), n_value, confidence)
         if base_n > 0 and not math.isnan(base):
             base_lo, base_hi = wilson_interval(round(base * base_n), int(base_n), confidence)
         else:
             base_lo, base_hi = float("nan"), float("nan")
-        shrink = _EdgeShrinkage(
-            alpha=player_av.alpha, beta=player_av.beta,
-            win_anchor=base_s, base_anchor=player_av.global_,
-            pop_win_anchor=pop_base_s,
-            pop_base_anchor=(pop_av.global_ if pop_av is not None else np.nan),
-        )
         edge_lo, edge_hi = bootstrap_edge_ci(
             win, n_value, base, int(base_n), pop_win, pop_n, pop_base_mean, int(pop_base_n),
             confidence, n_boot, boot_seed, shrink=shrink,
@@ -385,6 +460,7 @@ def _confront(
     min_serve: int, min_return: int, min_freq: float, floor: int = DEFAULT_FLOOR,
     confidence: float = DEFAULT_CONFIDENCE,
     n_boot: int = DEFAULT_N_BOOT, boot_seed: int = DEFAULT_BOOT_SEED,
+    shrink_mode: str = "pop",
 ) -> pd.DataFrame:
     """Confronte les directions de service de `server` à la force de retour de `returner`.
 
@@ -395,6 +471,7 @@ def _confront(
         server.serve_profile, returner.return_value, returner.return_value_pop,
         RETURN_CONTEXT, server.player, returner.player, block, "serve",
         min_serve, min_return, min_freq, floor, confidence, n_boot, boot_seed,
+        shrink_mode,
     )
     if len(base) == 0:
         return pd.DataFrame(columns=_SERVE_COLS)
@@ -414,6 +491,7 @@ def _confront_rally(
     min_attack: int, min_defense: int, min_freq: float, floor: int = DEFAULT_FLOOR,
     confidence: float = DEFAULT_CONFIDENCE,
     n_boot: int = DEFAULT_N_BOOT, boot_seed: int = DEFAULT_BOOT_SEED,
+    shrink_mode: str = "pop",
 ) -> pd.DataFrame:
     """Confronte la tendance d'ÉCHANGE de `attacker` à la défense d'échange de `defender`.
 
@@ -425,6 +503,7 @@ def _confront_rally(
         attacker.rally_profile, defender.rally_defense, defender.rally_defense_pop,
         RALLY_CONTEXT, attacker.player, defender.player, block, "rally",
         min_attack, min_defense, min_freq, floor, confidence, n_boot, boot_seed,
+        shrink_mode,
     )
 
 
@@ -509,6 +588,7 @@ def build_matchup(
     confidence: float = DEFAULT_CONFIDENCE,
     n_boot: int = DEFAULT_N_BOOT,
     boot_seed: int = DEFAULT_BOOT_SEED,
+    shrink_mode: str = "pop",
 ) -> Matchup:
     """Construit l'analyse de matchup complète X vs Y (service ET échange, J23).
 
@@ -525,15 +605,19 @@ def build_matchup(
             bootstrap sur chaque `edge` (J35).
         n_boot: nombre de tirages bootstrap sur `edge` (J35).
         boot_seed: graine du bootstrap (reproductibilité).
+        shrink_mode: régime de shrinkage des proportions de `edge` (J39/J40).
+            "self" (défaut) tire chaque camp vers ses propres moyennes ;
+            "pop" tire le joueur vers la population (dé-biais structurel exact),
+            population traitée comme référence fixe. Cf. `_EdgeShrinkage`.
 
     Returns:
         `Matchup` : zones d'exploitation et risques de SERVICE et d'ÉCHANGE,
         fragilité de X sous pression et capacité de retour de Y.
     """
-    exploit = _confront(model_y, model_x, "exploit", min_serve, min_return, min_freq, floor, confidence, n_boot, boot_seed)
-    risks = _confront(model_x, model_y, "risk", min_serve, min_return, min_freq, floor, confidence, n_boot, boot_seed)
-    exploit_rally = _confront_rally(model_y, model_x, "exploit", min_rally, min_rally, min_freq, floor, confidence, n_boot, boot_seed)
-    risks_rally = _confront_rally(model_x, model_y, "risk", min_rally, min_rally, min_freq, floor, confidence, n_boot, boot_seed)
+    exploit = _confront(model_y, model_x, "exploit", min_serve, min_return, min_freq, floor, confidence, n_boot, boot_seed, shrink_mode)
+    risks = _confront(model_x, model_y, "risk", min_serve, min_return, min_freq, floor, confidence, n_boot, boot_seed, shrink_mode)
+    exploit_rally = _confront_rally(model_y, model_x, "exploit", min_rally, min_rally, min_freq, floor, confidence, n_boot, boot_seed, shrink_mode)
+    risks_rally = _confront_rally(model_x, model_y, "risk", min_rally, min_rally, min_freq, floor, confidence, n_boot, boot_seed, shrink_mode)
     return Matchup(
         player_x=model_x.player,
         player_y=model_y.player,

@@ -156,25 +156,46 @@ def test_structural_body_advantage_not_surfaced():
     """Le corps mieux retourné par TOUT LE MONDE ne doit PAS remonter (artefact).
 
     Avant J39 (ratios bruts), le dé-biais était une soustraction exacte : un
-    joueur reproduisant la population donnait `edge == 0` pile. Depuis J39, les
-    4 proportions sont régularisées (shrinkage cellule→contexte→global) ; comme
-    la cellule du joueur (n=100) est tirée plus fort vers sa moyenne que la
-    population (n=1000), la compensation n'est plus algébriquement exacte : elle
-    laisse un petit résidu des DEUX signes (±quelques dixièmes de point). Le
-    garde-fou contre la survente n'est donc plus `edge <= 0` mais la
-    NON-SIGNIFICATIVITÉ — un motif purement structurel reste petit et son IC
-    bootstrap contient 0, donc jamais lu comme un constat robuste (ADR-007 §1,
-    docs/EDGE_RELIABILITY.md §1)."""
+    joueur reproduisant la population donnait `edge == 0` pile. J39 (mode "self")
+    régularisait chaque camp vers SES propres moyennes, ce qui laissait un petit
+    résidu (±quelques dixièmes de point). J40 (mode "pop", défaut) ancre le
+    JOUEUR vers la POPULATION et traite celle-ci comme référence fixe : un motif
+    purement structurel (joueur = population) redonne `edge == 0` EXACTEMENT, la
+    garantie algébrique de J16 est restaurée SANS perdre la réduction de variance
+    (ADR-007 §1, docs/EDGE_RELIABILITY.md §2)."""
     pop = {"body": (0.50, 1000), "wide": (0.30, 1000)}
     x = _model("X", serve_dirs={"body": (0.5, 60), "wide": (0.5, 60)},
                return_rates={"body": (0.50, 100), "wide": (0.30, 100)}, pop_rates=pop)
     y = _model("Y", serve_dirs={"body": (0.5, 60), "wide": (0.5, 60)},
                return_rates={"body": (0.50, 100), "wide": (0.30, 100)}, pop_rates=pop)
     mu = engine.build_matchup(x, y, min_serve=20, min_return=20, min_freq=0.15)
-    # Résidu petit sur toutes les directions (pas d'avantage fabriqué de taille).
-    assert (mu.exploit["edge"].abs() < 0.05).all()
+    # Dé-biais EXACT (J40) : joueur = population -> edge nul pile sur chaque direction.
+    assert (mu.exploit["edge"].abs() < 1e-9).all()
     # AUCUN motif structurel n'est déclaré significatif : le garde-fou tient.
     assert (~mu.exploit["edge_significant"]).all()
+
+
+def test_pop_mode_cancels_structural_exactly_where_self_leaves_residual():
+    """J40 — le mode "pop" annule EXACTEMENT un motif structurel, "self" non.
+
+    Sur un joueur reproduisant la population (cellule plus petite que la
+    population), le mode "self" (J39) laisse un résidu non nul des deux signes,
+    tandis que le mode "pop" (J40) redonne edge=0 pile — c'est la garantie J16
+    restaurée. Les deux restent NON significatifs (garde-fou intact)."""
+    pop = {"body": (0.60, 5000), "wide": (0.40, 5000), "t": (0.50, 5000)}
+    ret = {"body": (0.60, 100), "wide": (0.40, 100), "t": (0.50, 100)}
+    x = _model("X", serve_dirs={"body": (0.4, 80), "wide": (0.3, 60), "t": (0.3, 60)},
+               return_rates=ret, pop_rates=pop)
+    y = _model("Y", serve_dirs={"body": (0.4, 80), "wide": (0.3, 60), "t": (0.3, 60)},
+               return_rates=ret, pop_rates=pop)
+    mu_self = engine.build_matchup(x, y, min_serve=20, min_return=20, min_freq=0.15,
+                                   shrink_mode="self")
+    mu_pop = engine.build_matchup(x, y, min_serve=20, min_return=20, min_freq=0.15,
+                                  shrink_mode="pop")
+    assert (mu_pop.exploit["edge"].abs() < 1e-9).all()          # J40 : exact
+    assert (mu_self.exploit["edge"].abs() > 1e-6).any()         # J39 : résidu non nul
+    assert (~mu_pop.exploit["edge_significant"]).all()          # garde-fou intact
+    assert (~mu_self.exploit["edge_significant"]).all()
 
 
 def test_exploit_surfaces_attackable_direction():
