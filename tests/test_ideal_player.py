@@ -256,3 +256,70 @@ def test_aggregate_gaps_floor_and_hierarchical_fallback():
     # Cellule clairsemée (n=10) : repli sur le contexte serve_num (n_ctx=50 ≥ 30).
     assert sparse["context_level"] == "contexte" and sparse["below_floor"]
     assert (agg["gap"] >= -1e-12).all()
+
+
+# --- J43 : fiche des failles absolues --------------------------------------
+
+def test_bootstrap_gap_ci_brackets_mean():
+    # L'IC encadre la moyenne et se resserre ; lo>0 pour des gaps strictement positifs.
+    lo, hi = ip.bootstrap_gap_ci(np.full(200, 0.1))   # gaps constants -> IC dégénéré
+    assert lo == pytest.approx(0.1) and hi == pytest.approx(0.1)
+    lo2, hi2 = ip.bootstrap_gap_ci(np.array([0.0, 0.2] * 100))
+    assert lo2 <= 0.1 <= hi2 and lo2 > 0.0
+
+
+def test_bootstrap_gap_ci_empty():
+    lo, hi = ip.bootstrap_gap_ci(np.array([]))
+    assert np.isnan(lo) and np.isnan(hi)
+
+
+def test_weakness_profile_sorted_and_sourced():
+    # Deux contextes : dans (d,1st) le joueur joue MAL (t, faible V) -> gros gap ;
+    # dans (ad,1st) il joue BIEN (wide) -> gap ~ 0. La fiche doit trier gap décroissant.
+    pop_rows = []
+    for side in ("d", "ad"):
+        pop_rows += [{"match_id": "pop", "hitter": "Z", "serve_side": side, "serve_num": "1st", "direction": "wide", "striker_won": 1.0}] * 40
+        pop_rows += [{"match_id": "pop", "hitter": "Z", "serve_side": side, "serve_num": "1st", "direction": "wide", "striker_won": 0.0}] * 10
+        pop_rows += [{"match_id": "pop", "hitter": "Z", "serve_side": side, "serve_num": "1st", "direction": "t", "striker_won": 0.0}] * 40
+        pop_rows += [{"match_id": "pop", "hitter": "Z", "serve_side": side, "serve_num": "1st", "direction": "t", "striker_won": 1.0}] * 10
+    ev = pd.DataFrame(pop_rows)
+    model = _fit_value(ev)
+    ideal = ip.build_ideal_policy(model, ev)
+
+    player_rows = (
+        [{"match_id": "P", "hitter": "Fed", "serve_side": "d", "serve_num": "1st", "direction": "t"}] * 40
+        + [{"match_id": "P", "hitter": "Fed", "serve_side": "ad", "serve_num": "1st", "direction": "wide"}] * 40
+    )
+    decisions = pd.concat([ev, pd.DataFrame(player_rows)], ignore_index=True)
+
+    fiche = ip.player_weakness_profile("Fed", decisions, ideal, model)
+    assert list(fiche.columns) == ip._WEAKNESS_COLS
+    # Trié par gap décroissant : la faille (d/1st, joue t) est en tête.
+    assert fiche.iloc[0]["context"] == "d/1st"
+    assert fiche.iloc[0]["gap"] > fiche.iloc[-1]["gap"]
+    # Faille robuste (n=40 ≥ plancher, IC exclut 0) vs contexte bien joué (gap ~ 0).
+    top = fiche[fiche["context"] == "d/1st"].iloc[0]
+    good = fiche[fiche["context"] == "ad/1st"].iloc[0]
+    assert top["robust"] and top["status"] == "robuste" and top["n"] == 40
+    assert good["gap"] == pytest.approx(0.0, abs=1e-9) and not good["robust"]
+
+
+def test_weakness_profile_below_floor_not_robust():
+    # Un contexte sous plancher n'est jamais "robuste", même si le gap est positif.
+    ev = _serve_events(80, 20, 20, 80).assign(match_id="pop", hitter="Z")
+    model = _fit_value(ev)
+    ideal = ip.build_ideal_policy(model, ev)
+    player_rows = [{"match_id": "P", "hitter": "Fed", "serve_side": "d", "serve_num": "1st", "direction": "t"}] * 5
+    decisions = pd.concat([ev, pd.DataFrame(player_rows)], ignore_index=True)
+    fiche = ip.player_weakness_profile("Fed", decisions, ideal, model)
+    row = fiche.iloc[0]
+    assert row["n"] == 5 and row["below_floor"] and not row["robust"]
+    assert row["status"] == "à confirmer"
+
+
+def test_weakness_profile_empty_for_unknown_player():
+    ev = _serve_events(80, 20, 20, 80).assign(match_id="pop", hitter="Z")
+    model = _fit_value(ev)
+    ideal = ip.build_ideal_policy(model, ev)
+    fiche = ip.player_weakness_profile("Nobody", ev, ideal, model)
+    assert len(fiche) == 0 and list(fiche.columns) == ip._WEAKNESS_COLS

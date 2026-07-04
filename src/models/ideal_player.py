@@ -30,6 +30,7 @@ Jalon : J41 — Politique idéale π*.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Mapping
 
 import numpy as np
@@ -37,18 +38,30 @@ import pandas as pd
 
 from src.models.action_value import ActionValueModel, _as_tuple
 
-# Température par défaut de l'idéal adouci. Les valeurs V(a | s) vivent dans [0, 1]
-# et diffèrent typiquement de quelques centièmes entre directions ; τ = 0.1 donne
-# un tilt modéré (un écart de 0.05 de valeur pèse un rapport de masse ≈ 1.6), ce qui
-# garde π* dans l'enveloppe des politiques réelles plutôt que sur un dirac (critère
-# de réalisme ADR-008 §6.1). τ est paramétrable et calibré finement au notebook
-# (J43) ; ce défaut est un point de départ raisonnable, pas un optimum figé.
-DEFAULT_TAU = 0.1
+# Température par défaut de l'idéal adouci. Le softmax `V/τ` ne sépare deux actions
+# différant de ΔV en valeur que si `ΔV/τ ~ O(1)` : τ doit donc être à l'ÉCHELLE des
+# écarts de valeur intra-contexte. Sur les données réelles de service (J43), ces
+# écarts sont ténus (~0.02–0.05 : les directions de service se valent presque) ; un τ
+# trop grand (0.1) aplatit le signal au point que V(π*) passe SOUS la valeur de la
+# politique de population — π* n'est alors plus un « idéal ». τ = 0.03, calé sur
+# l'échelle des écarts observés, place V(π*) DANS l'enveloppe des politiques réelles
+# (au-dessus de la population, sous le plafond dur) — critère de réalisme ADR-008
+# §6.1, sans dirac (garde-fou Newton & Aslam §4). Reste paramétrable / re-calibrable
+# au notebook (J43). NB : `gap*` (J42) est INDÉPENDANT de τ (il compare au plafond
+# dur) — la fiche de failles ne dépend donc pas de ce réglage ; seul l'affichage de
+# π* en dépend.
+DEFAULT_TAU = 0.03
 
 # Seuil plancher d'une cellule de gap (identique à la V1, `sequences.DEFAULT_FLOOR`) :
 # n≥30 borne la demi-largeur de l'IC de Wilson à ≈±14.4 pts (ADR-005 §3, J36). On le
 # redéclare ici pour ne pas importer `sequences` au chargement (chaîne d'imports V1).
 DEFAULT_FLOOR = 30
+
+# Paramètres d'IC bootstrap (mêmes valeurs que `matchup.engine`, J34/J35) : IC à 90%,
+# 1000 tirages, graine fixe. Redéclarés localement pour ne pas importer `engine`.
+DEFAULT_CONFIDENCE = 0.90
+DEFAULT_N_BOOT = 1000
+DEFAULT_BOOT_SEED = 42
 
 
 def population_support(
@@ -446,3 +459,128 @@ def aggregate_gaps(
         return agg.assign(below_floor=pd.Series(dtype=bool))
     agg["below_floor"] = agg["n"] < floor
     return agg
+
+
+# --------------------------------------------------------------------------
+# J43 — Fiche « failles absolues » d'un joueur (ADR-008 §2.3 étape A, ADR-007 §2)
+# --------------------------------------------------------------------------
+#
+# Livrable AUTONOME (sans adversaire) : la liste des contextes où le joueur décide
+# le moins bien dans l'absolu, triée par `gap*` décroissant, chacune sourcée en `n`,
+# bornée par un IC bootstrap et annotée robuste/à-confirmer (ADR-007 §2 / J38). Un
+# coach lit directement « où ce joueur laisse de la valeur sur la table, quel que
+# soit l'adversaire ».
+
+
+def bootstrap_gap_ci(
+    gap_values: np.ndarray,
+    confidence: float = DEFAULT_CONFIDENCE,
+    n_boot: int = DEFAULT_N_BOOT,
+    seed: int = DEFAULT_BOOT_SEED,
+) -> tuple[float, float]:
+    """IC bootstrap (percentile) sur la MOYENNE des gaps par coup d'un contexte (J43).
+
+    Même principe de bootstrap non paramétrique que `engine.bootstrap_edge_ci` (J35,
+    Efron 1979) — ré-échantillonnage avec remise + IC percentile — mais appliqué à la
+    moyenne de valeurs de gap CONTINUES (`plafond − V(a_choisie)`, dans [0, 1]) plutôt
+    qu'à une différence de proportions binomiales : `bootstrap_edge_ci` supposerait à
+    tort des issues de Bernoulli. Sert à juger si une faille `gap*` exclut 0 (robuste)
+    ou non (tendance à confirmer, ADR-007 §2).
+
+    Args:
+        gap_values: gaps par coup du contexte (sortie `gap_contributions`, sans NaN).
+        confidence: niveau de confiance (ex. 0.90 = IC à 90%).
+        n_boot: nombre de tirages bootstrap (≥ 500 recommandé).
+        seed: graine du générateur (reproductibilité).
+
+    Returns:
+        Couple (borne basse, borne haute) de l'IC percentile sur la moyenne du gap.
+        `(nan, nan)` si `gap_values` est vide.
+    """
+    g = np.asarray(gap_values, dtype=float)
+    g = g[~np.isnan(g)]
+    if len(g) == 0:
+        return float("nan"), float("nan")
+    rng = np.random.RandomState(seed)
+    draws = rng.randint(0, len(g), size=(n_boot, len(g)))
+    means = g[draws].mean(axis=1)
+    a = 1 - confidence
+    lo, hi = np.percentile(means, [100 * a / 2, 100 * (1 - a / 2)])
+    return float(lo), float(hi)
+
+
+# Colonnes de la fiche de failles absolues d'un joueur.
+_WEAKNESS_COLS = [
+    "context", "n", "gap", "gap_lo", "gap_hi",
+    "significant", "below_floor", "robust", "status",
+]
+
+
+def player_weakness_profile(
+    player: str,
+    decisions: pd.DataFrame,
+    ideal_policy: IdealPolicy,
+    value_model: ActionValueModel,
+    action_col: str = "direction",
+    floor: int = DEFAULT_FLOOR,
+    confidence: float = DEFAULT_CONFIDENCE,
+    n_boot: int = DEFAULT_N_BOOT,
+    seed: int = DEFAULT_BOOT_SEED,
+    hitter_col: str = "hitter",
+) -> pd.DataFrame:
+    """Fiche des failles décisionnelles ABSOLUES d'un joueur, triée par `gap*` (J43).
+
+    Diagnostic autonome (sans adversaire) : pour chaque contexte `s`, le `gap*` moyen
+    du joueur (valeur laissée sur la table vs l'idéal), son effectif `n`, son IC
+    bootstrap, et son statut robuste/à-confirmer. Une faille est ROBUSTE si son IC
+    exclut 0 (`gap_lo > 0`) ET si `n ≥ floor` ; sinon c'est une *tendance à confirmer*
+    (ADR-007 §2 / J38). Rien n'est masqué ici (contrairement à `displayable`) : le
+    statut porte l'information, à charge du rapport (J46) de filtrer.
+
+    Anti-fuite (comme V1) : passer un `value_model` estimé HORS des matchs du joueur
+    pour que le plafond et V(a_choisie) ne soient pas contaminés par ses propres
+    issues ; le support de π* reste, lui, figé sur le pool (ADR-008 §5).
+
+    Args:
+        player: joueur profilé (comparé à `hitter_col`).
+        decisions: décisions de population (contextes + `action_col` + `hitter_col`).
+        ideal_policy: politique idéale π* (référence figée, J41).
+        value_model: modèle de valeur V(a | s) (idéalement anti-fuite pour ce joueur).
+        action_col: colonne de l'action choisie.
+        floor: effectif plancher au-dessus duquel une faille peut être robuste.
+        confidence, n_boot, seed: paramètres de l'IC bootstrap.
+        hitter_col: colonne identifiant le frappeur.
+
+    Returns:
+        DataFrame `_WEAKNESS_COLS`, une ligne par contexte à support, trié par `gap*`
+        décroissant (les failles les plus coûteuses en tête).
+    """
+    ctx_cols = ideal_policy.context_cols
+    player_dec = decisions[decisions[hitter_col] == player]
+    contrib = gap_contributions(player_dec, ideal_policy, value_model, action_col)
+    contrib = contrib.dropna(subset=["gap"])
+    if len(contrib) == 0:
+        return pd.DataFrame(columns=_WEAKNESS_COLS)
+
+    rows = []
+    for ctx, grp in contrib.groupby(ctx_cols, dropna=False):
+        ctx = ctx if isinstance(ctx, tuple) else (ctx,)
+        gaps = grp["gap"].to_numpy()
+        n = len(gaps)
+        gap_lo, gap_hi = bootstrap_gap_ci(gaps, confidence, n_boot, seed)
+        below_floor = n < floor
+        significant = bool(not math.isnan(gap_lo) and gap_lo > 0)
+        robust = bool(significant and not below_floor)
+        rows.append(
+            {
+                "context": "/".join(map(str, ctx)), "n": n,
+                "gap": float(np.mean(gaps)), "gap_lo": gap_lo, "gap_hi": gap_hi,
+                "significant": significant, "below_floor": below_floor,
+                "robust": robust, "status": "robuste" if robust else "à confirmer",
+            }
+        )
+    return (
+        pd.DataFrame(rows, columns=_WEAKNESS_COLS)
+        .sort_values("gap", ascending=False)
+        .reset_index(drop=True)
+    )

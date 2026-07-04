@@ -67,15 +67,18 @@ estimateur de valeur**.
   distribution sensée, réconcilie en moyenne avec le Shot_IQ par coup de la V1
   (test de cohérence descendante, ADR-008 §6.4).
 
-### J43 — Fiche « failles absolues » d'un joueur (`ideal_player.py` + notebook) ⬜
+### J43 — Fiche « failles absolues » d'un joueur (`ideal_player.py` + notebook) ✅
 
 Livrable autonome, indépendant de tout matchup — utile en soi pour un coach.
 
-- [ ] `player_weakness_profile(player, ...)` : contextes triés par `gap*`
+- [x] `player_weakness_profile(player, ...)` : contextes triés par `gap*`
       décroissant, chacun avec `n`, IC bootstrap, et annotation
-      robuste/à-confirmer (réutilise `bootstrap_edge_ci` de J35 sur `gap*`).
-- [ ] Notebook `05_ideal_player.ipynb` : `π*` + fiche failles d'un joueur réel,
-      exécutable de bout en bout.
+      robuste/à-confirmer. NB : `bootstrap_edge_ci` (J35) suppose des proportions
+      binomiales ; `gap*` étant une moyenne de valeurs continues, on utilise le
+      MÊME bootstrap percentile (Efron 1979) via `bootstrap_gap_ci` (correct
+      statistiquement, documenté).
+- [x] Notebook `05_ideal_player.ipynb` : `π*` + fiche failles d'un joueur réel
+      (Federer), exécutable de bout en bout (validé par nbconvert).
 - **Critère de succès** : pour un joueur réel (p. ex. Federer), liste sourcée de
   ses failles décisionnelles dans l'absolu, lisible sans référence à un adversaire.
 
