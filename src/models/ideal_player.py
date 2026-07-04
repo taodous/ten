@@ -45,6 +45,11 @@ from src.models.action_value import ActionValueModel, _as_tuple
 # (J43) ; ce défaut est un point de départ raisonnable, pas un optimum figé.
 DEFAULT_TAU = 0.1
 
+# Seuil plancher d'une cellule de gap (identique à la V1, `sequences.DEFAULT_FLOOR`) :
+# n≥30 borne la demi-largeur de l'IC de Wilson à ≈±14.4 pts (ADR-005 §3, J36). On le
+# redéclare ici pour ne pas importer `sequences` au chargement (chaîne d'imports V1).
+DEFAULT_FLOOR = 30
+
 
 def population_support(
     events: pd.DataFrame,
@@ -226,6 +231,40 @@ class IdealPolicy:
             return None
         return float(np.dot(vec, value_model.value_vec(ctx)))
 
+    def support_actions(self, context: tuple) -> list[str] | None:
+        """Actions du support de population dans un contexte (ou None si aucun)."""
+        mask = self.support_.get(_as_tuple(context))
+        if mask is None:
+            return None
+        return [self.actions[i] for i in np.where(mask)[0]]
+
+    def best_value(self, value_model: ActionValueModel, context: tuple) -> float | None:
+        """Plafond de valeur atteignable sur le support : max_{a∈support} V(a | s).
+
+        C'est la valeur de l'idéal « dur » (τ→0) et le PLAFOND auquel `gap*` (J42)
+        compare la politique réelle d'un joueur — l'analogue au niveau politique du
+        `max_a V` de Shot_IQ par coup (ADR-008 §2.2 / §6.4). Contrairement à `value`
+        (valeur adoucie de π*, pour le réalisme d'affichage §6.1), `best_value` sert
+        de RÉFÉRENCE DU GAP : la comparer à `V(π_P)` garantit `gap* ≥ 0` (§6.2) et
+        réconcilie avec le Shot_IQ par coup de la V1.
+
+        Le plafond est calculé avec le `value_model` PASSÉ (pas les valeurs figées à
+        `fit`) : l'appelant contrôle ainsi l'anti-fuite (V(a|s) estimé hors des
+        matchs du joueur, comme en V1) sans changer le support de population figé.
+
+        Args:
+            value_model: modèle de valeur V(a | s) à interroger.
+            context: valeurs du contexte, alignées sur `context_cols`.
+
+        Returns:
+            `max_{a∈support} V(a | s)`, ou None si le contexte n'a pas de support.
+        """
+        actions = self.support_actions(context)
+        if not actions:
+            return None
+        ctx = _as_tuple(context)
+        return max(value_model.value(ctx, a) for a in actions)
+
 
 def build_ideal_policy(
     value_model: ActionValueModel,
@@ -264,3 +303,146 @@ def build_ideal_policy(
         tuple(value_model.actions),
         tau,
     ).fit(value_model, support)
+
+
+# --------------------------------------------------------------------------
+# J42 — Écart au joueur idéal gap*(s) = V(π*|s) − V(π_P|s) (ADR-008 §2.2)
+# --------------------------------------------------------------------------
+#
+# gap*_P(s) est la valeur qu'un décideur idéal capterait dans `s` moins celle que P
+# capte avec sa politique réelle π_P — un SHOT_IQ agrégé au niveau politique. C'est
+# calculable PAR JOUEUR SEUL (sans adversaire) : c'est le diagnostic absolu que la
+# V2 ajoute (ADR-008 §2.3, étape A).
+#
+# NON-CIRCULARITÉ (ADR-008 §6.2). La référence du gap est le PLAFOND sur support
+# (`IdealPolicy.best_value`, = max_{a∈support} V), pas la valeur adoucie de π* : cela
+# garantit `gap* ≥ 0` partout et `= 0` quand π_P concentre déjà sa masse sur les
+# actions de plus haute V — exactement le contrôle de Shot_IQ à J9. La masse de π_P
+# HORS support est ignorée (elle ne capte rien vers le plafond atteignable), ce qui
+# rend `gap* ≥ 0` rigoureux : V(π_P sur support) = Σ_{a∈support} π_P(a)·V(a) ≤
+# plafond·Σπ_P ≤ plafond. π_P étant lissée vers la population, cette masse hors
+# support est de toute façon négligeable.
+#
+# ANTI-FUITE (comme V1). Le `value_model` passé peut être estimé HORS des matchs du
+# joueur (cf. `_pressure_profile`, J11) ; le support de π* reste, lui, figé sur le
+# pool (ADR-008 §5). Plafond et V(π_P) partagent le MÊME `value_model` → gap cohérent.
+
+
+def ideal_gap(
+    player_policy,
+    ideal_policy: IdealPolicy,
+    value_model: ActionValueModel,
+    context: tuple,
+) -> float:
+    """Écart à l'idéal `gap*_P(s) = V(π*|s) − V(π_P|s)` dans UN contexte (J42).
+
+    Args:
+        player_policy: politique réelle π_P du joueur (`player_policy.BCPolicy`).
+        ideal_policy: politique idéale π* (référence figée, J41) — fournit le
+            support de population du contexte.
+        value_model: modèle de valeur V(a | s) (le même que pour π*, ou une version
+            anti-fuite estimée hors des matchs du joueur).
+        context: valeurs du contexte, alignées sur les `context_cols`.
+
+    Returns:
+        `gap*_P(s) ≥ 0` (0 = P décide déjà quasi optimalement) ; `nan` si le
+        contexte n'a pas de support de population dans π*.
+    """
+    ctx = _as_tuple(context)
+    actions = ideal_policy.support_actions(ctx)
+    if not actions:
+        return float("nan")
+    ceiling = max(value_model.value(ctx, a) for a in actions)
+    state = dict(zip(player_policy.context_cols, ctx))
+    dist = player_policy.action_distribution(state)
+    # V(π_P|s) restreint au support (masse hors support -> 0) : garantit gap >= 0.
+    v_player = sum(dist.get(a, 0.0) * value_model.value(ctx, a) for a in actions)
+    return ceiling - v_player
+
+
+def gap_contributions(
+    decisions: pd.DataFrame,
+    ideal_policy: IdealPolicy,
+    value_model: ActionValueModel,
+    action_col: str = "direction",
+) -> pd.DataFrame:
+    """Contribution au `gap*` de CHAQUE décision : plafond(s) − V(a_choisie | s) (J42).
+
+    Version PAR COUP du gap (`max_{a∈support} V(a|s) − V(a_choisie|s)`, ≥ 0),
+    strictement l'analogue du Shot_IQ par coup de la V1 (J9) mais avec le support de
+    POPULATION comme référence au lieu du support propre de π_P. Sert d'entrée à
+    l'agrégation par contexte (`aggregate_gaps`) et au test de réconciliation
+    descendante avec le Shot_IQ V1 (ADR-008 §6.4).
+
+    Args:
+        decisions: décisions du joueur (contextes `ideal_policy.context_cols` +
+            `action_col`), p. ex. `serve_value_events`/`rally_value_events`.
+        ideal_policy: π* (support de population figé, J41).
+        value_model: modèle de valeur V(a | s) (anti-fuite au choix de l'appelant).
+        action_col: colonne de l'action choisie.
+
+    Returns:
+        Copie de `decisions` avec une colonne `gap` (≥ 0, `nan` si contexte hors
+        support de population).
+    """
+    ctx_cols = ideal_policy.context_cols
+    out = decisions.reset_index(drop=True).copy()
+    if len(out) == 0:
+        return out.assign(gap=pd.Series(dtype=float))
+    ceilings: dict[tuple, float] = {}
+    gaps = np.full(len(out), np.nan)
+    ctx_arrays = [out[c].to_numpy() for c in ctx_cols]
+    act_arr = out[action_col].to_numpy()
+    for i in range(len(out)):
+        ctx = tuple(arr[i] for arr in ctx_arrays)
+        if ctx not in ceilings:
+            actions = ideal_policy.support_actions(ctx)
+            ceilings[ctx] = (
+                max(value_model.value(ctx, a) for a in actions) if actions else np.nan
+            )
+        ceiling = ceilings[ctx]
+        if not np.isnan(ceiling):
+            gaps[i] = ceiling - value_model.value(ctx, act_arr[i])
+    out["gap"] = gaps
+    return out
+
+
+def aggregate_gaps(
+    contributions: pd.DataFrame,
+    context_cols: list[str],
+    split_col: str,
+    floor: int = DEFAULT_FLOOR,
+    alpha: float = 20.0,
+    beta: float = 50.0,
+) -> pd.DataFrame:
+    """Agrège `gap*` par contexte avec plancher `n≥floor` et repli hiérarchique (J42).
+
+    RÉUTILISE le mécanisme de repli d'ADR-005 (`sequences.hierarchical_sequence_value`,
+    J21) sans le réécrire : hiérarchie (context_cols × split_col) → context_cols →
+    global, valeur lue au niveau le plus fin dont l'effectif atteint `floor`, lissage
+    intra-niveau par `ActionValueModel` (alpha/beta). Une cellule sous plancher est
+    marquée `below_floor` (agrégée mais NON affichable, ADR-005 §2).
+
+    Args:
+        contributions: sortie de `gap_contributions` (colonne `gap`).
+        context_cols: colonnes du contexte intermédiaire du repli.
+        split_col: colonne du split le plus fin.
+        floor: effectif plancher d'un niveau pour être retenu (défaut `DEFAULT_FLOOR`).
+        alpha, beta: forces de lissage (transmises telles quelles).
+
+    Returns:
+        DataFrame : context_cols, split_col, n, gap (au niveau retenu),
+        context_level ("complet"/"contexte"/"global"), below_floor.
+    """
+    # Import différé : `sequences` importe `player_policy`/`shot_quality` (chaîne V1).
+    from src.models import sequences
+
+    valid = contributions.dropna(subset=["gap"])
+    agg = sequences.hierarchical_sequence_value(
+        valid, context_cols, split_col, target="gap",
+        threshold=floor, alpha=alpha, beta=beta,
+    ).rename(columns={"value": "gap"})
+    if len(agg) == 0:
+        return agg.assign(below_floor=pd.Series(dtype=bool))
+    agg["below_floor"] = agg["n"] < floor
+    return agg

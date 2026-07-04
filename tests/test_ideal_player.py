@@ -146,3 +146,113 @@ def test_build_from_precomputed_support_dict():
     ideal = ip.build_ideal_policy(model, support)
     assert ideal.contexts() == [("d", "1st")]
     assert ideal.action_distribution({"serve_side": "d", "serve_num": "1st"})["body"] == 0.0
+
+
+# --- J42 : écart au joueur idéal gap* --------------------------------------
+
+def _player_policy(directions, population, alpha=10.0):
+    """Politique π_p d'un joueur jouant `directions` dans le contexte (d, 1st)."""
+    ev = pd.DataFrame(
+        {"serve_side": ["d"] * len(directions), "serve_num": ["1st"] * len(directions),
+         "direction": directions}
+    )
+    return pp.fit_policy(ev, population, alpha=alpha)
+
+
+def _population(events):
+    return pp.fit_population_policy(events, CTX, "direction", pp.SERVE_DIR_VOCAB, alpha=10.0)
+
+
+def test_gap_non_negative():
+    # gap* >= 0 partout : P ne peut pas battre l'idéal (non-circularité, §6.2).
+    ev = _serve_events(80, 20, 20, 80)
+    model = _fit_value(ev)
+    ideal = ip.build_ideal_policy(model, ev)
+    pop = _population(ev)
+    for dirs in (["wide"] * 10, ["t"] * 10, ["wide", "t"] * 5, ["t", "t", "wide"]):
+        pol = _player_policy(dirs, pop)
+        assert ip.ideal_gap(pol, ideal, model, ("d", "1st")) >= -1e-12
+
+
+def test_gap_zero_when_player_on_argmax():
+    # π_P concentrée (alpha=0) sur l'action de plus haute V -> gap* = 0 (§6.2).
+    ev = _serve_events(80, 20, 20, 80)
+    model = _fit_value(ev)
+    ideal = ip.build_ideal_policy(model, ev)
+    pol = _player_policy(["wide"] * 20, _population(ev), alpha=0.0)  # dirac sur wide
+    assert ip.ideal_gap(pol, ideal, model, ("d", "1st")) == pytest.approx(0.0, abs=1e-9)
+
+
+def test_gap_positive_control_suboptimal_worse_than_optimal():
+    # Contrôle positif : un joueur qui joue la MAUVAISE direction a un gap plus grand.
+    ev = _serve_events(80, 20, 20, 80)   # wide bon (0.8), t mauvais (0.2)
+    model = _fit_value(ev)
+    ideal = ip.build_ideal_policy(model, ev)
+    pop = _population(ev)
+    good = _player_policy(["wide"] * 20, pop, alpha=0.0)
+    bad = _player_policy(["t"] * 20, pop, alpha=0.0)
+    gap_good = ip.ideal_gap(good, ideal, model, ("d", "1st"))
+    gap_bad = ip.ideal_gap(bad, ideal, model, ("d", "1st"))
+    assert gap_bad > gap_good
+    assert gap_good == pytest.approx(0.0, abs=1e-9)
+
+
+def test_gap_nan_for_unsupported_context():
+    ev = _serve_events(80, 20, 20, 80)
+    model = _fit_value(ev)
+    ideal = ip.build_ideal_policy(model, ev)
+    pol = _player_policy(["wide"] * 5, _population(ev))
+    assert np.isnan(ip.ideal_gap(pol, ideal, model, ("ad", "2nd")))
+
+
+def test_gap_contribution_reconciles_with_v1_shot_iq():
+    # Réconciliation descendante (§6.4) : le gap PAR COUP redonne le Shot_IQ V1
+    # quand le support de π_P coïncide avec le support de population.
+    from src.models import shot_quality as sq
+
+    ev = _serve_events(80, 20, 20, 80)
+    model = _fit_value(ev)
+    ideal = ip.build_ideal_policy(model, ev)
+    pop = _population(ev)
+
+    dirs = ["wide"] * 30 + ["t"] * 20     # joue les deux -> support {wide, t}
+    player_ev = pd.DataFrame(
+        {"serve_side": ["d"] * 50, "serve_num": ["1st"] * 50, "direction": dirs}
+    )
+    player_pol = pp.fit_policy(player_ev, pop, alpha=10.0)
+
+    contrib = ip.gap_contributions(player_ev, ideal, model)
+    v1_shot_iq = [
+        sq.shot_iq_from_models(model, player_pol, ("d", "1st"), a) for a in dirs
+    ]
+    assert contrib["gap"].mean() == pytest.approx(float(np.mean(v1_shot_iq)), abs=1e-9)
+    assert (contrib["gap"] >= -1e-12).all()
+
+
+def test_aggregate_gaps_floor_and_hierarchical_fallback():
+    # Repli hiérarchique + plancher réutilisés d'ADR-005 (J21).
+    pop_rows = []
+    for side in ("d", "ad"):
+        pop_rows += [{"serve_side": side, "serve_num": "1st", "direction": "wide", "striker_won": 1.0}] * 20
+        pop_rows += [{"serve_side": side, "serve_num": "1st", "direction": "wide", "striker_won": 0.0}] * 5
+        pop_rows += [{"serve_side": side, "serve_num": "1st", "direction": "t", "striker_won": 0.0}] * 20
+        pop_rows += [{"serve_side": side, "serve_num": "1st", "direction": "t", "striker_won": 1.0}] * 5
+    ev = pd.DataFrame(pop_rows)
+    model = _fit_value(ev)
+    ideal = ip.build_ideal_policy(model, ev)
+
+    # Décisions joueur : deuce/1st dense (40 ≥ plancher), ad/1st clairsemé (10 < plancher).
+    dec_rows = (
+        [{"serve_side": "d", "serve_num": "1st", "direction": "t"}] * 40
+        + [{"serve_side": "ad", "serve_num": "1st", "direction": "t"}] * 10
+    )
+    decisions = pd.DataFrame(dec_rows)
+    contrib = ip.gap_contributions(decisions, ideal, model)
+    agg = ip.aggregate_gaps(contrib, context_cols=["serve_num"], split_col="serve_side", floor=30)
+
+    dense = agg[agg["serve_side"] == "d"].iloc[0]
+    sparse = agg[agg["serve_side"] == "ad"].iloc[0]
+    assert dense["context_level"] == "complet" and not dense["below_floor"]
+    # Cellule clairsemée (n=10) : repli sur le contexte serve_num (n_ctx=50 ≥ 30).
+    assert sparse["context_level"] == "contexte" and sparse["below_floor"]
+    assert (agg["gap"] >= -1e-12).all()

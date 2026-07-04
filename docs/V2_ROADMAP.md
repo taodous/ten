@@ -52,15 +52,15 @@ estimateur de valeur**.
   (valeur moyenne dans l'enveloppe des politiques réelles, PAS le saut irréaliste
   du MDP dur — critère anti-Newton/Aslam, ADR-008 §6.1).
 
-### J42 — Écart au joueur idéal `gap*` (`ideal_player.py`) ⬜
+### J42 — Écart au joueur idéal `gap*` (`ideal_player.py`) ✅
 
-- [ ] `ideal_gap(player_policy, ideal_policy, action_value_model, context)` :
+- [x] `ideal_gap(player_policy, ideal_policy, action_value_model, context)` :
       `gap*_P(s) = V(π*|s) − V(π_P|s)`, par contexte.
-- [ ] Réutilise `π_p` (J7) et `V(a|s)` (J8/J19) ; anti-fuite préservée (X estimé
+- [x] Réutilise `π_p` (J7) et `V(a|s)` (J8/J19) ; anti-fuite préservée (X estimé
       hors ses propres matchs, comme V1).
-- [ ] Agrégation par contexte avec **plancher `n≥30`** et **repli hiérarchique**
+- [x] Agrégation par contexte avec **plancher `n≥30`** et **repli hiérarchique**
       (ADR-005) — réutiliser le mécanisme existant, ne pas le réécrire.
-- [ ] Tests : `gap* ≥ 0` partout (non-circularité) ; `gap* = 0` quand `π_P` est
+- [x] Tests : `gap* ≥ 0` partout (non-circularité) ; `gap* = 0` quand `π_P` est
       déjà concentrée sur les actions de plus haute `V(a|s)` ; discrimine un
       joueur volontairement sous-optimal d'un joueur optimal (contrôle positif).
 - **Critère de succès** : `gap*` calculé par joueur **seul** (sans adversaire),
