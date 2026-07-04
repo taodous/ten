@@ -82,16 +82,26 @@ Livrable autonome, indépendant de tout matchup — utile en soi pour un coach.
 - **Critère de succès** : pour un joueur réel (p. ex. Federer), liste sourcée de
   ses failles décisionnelles dans l'absolu, lisible sans référence à un adversaire.
 
-### J44 — Étape A du moteur deux-étapes (`src/matchup/engine_v2.py`, nouveau) ⬜
+### J44 — Étape A du moteur deux-étapes (`src/matchup/engine_v2.py`, nouveau) ✅
 
 Ne pas modifier `engine.py` (V1 gelé) : nouveau module qui l'étend.
 
-- [ ] `diagnose_absolute(model_Y, ideal, references)` : failles candidates de Y
-      via `gap*_Y(s)` sur tous les contextes (service + échange, moteur générique
-      J23 réutilisé), filtrées par plancher + repli.
-- [ ] Tests : sur deux `PlayerModel` synthétiques, les failles remontées
-      correspondent aux contextes où la politique est délibérément sous-optimale.
-- **Critère de succès** : diagnostic absolu de Y produit **sans référence à X**.
+- [x] `diagnose_absolute(model_Y, ideal_refs, references)` : failles candidates de Y
+      via `gap*_Y(s)` sur tous les contextes (service ET échange), filtrées par
+      plancher + repli hiérarchique (`ideal_player.aggregate_gaps`, ADR-005). N'utilise
+      que `model_Y.player` — aucun modèle X lu. Référence idéale figée `IdealReferences`
+      (π* service + échange) précalculée une fois (`build_ideal_references`, ADR-008 §5).
+      Anti-fuite : V(a|s) du gap entraîné hors des matchs de Y (patron `_pressure_profile`).
+      IC bootstrap (`bootstrap_gap_ci`, J43) + statut robuste/à-confirmer par faille.
+- [x] Tests (7, `tests/test_engine_v2.py`) : sur décisions synthétiques, la faille
+      délibérément sous-optimale (service deuce→t, échange→bh_side) remonte en tête et
+      est robuste ; anti-fuite (Y gagne tout sur la mauvaise direction sans effacer le
+      gap) ; plancher/repli (contexte clairsemé `below_floor`, `context_level≠complet`) ;
+      deux axes ; `diagnose_absolute` sans adversaire.
+- **Critère de succès** : diagnostic absolu de Y produit **sans référence à X**. ✅
+      *(Réel, échantillon 300 matchs : Federer → 8 failles (4 service + 4 échange),
+      triées par gap, 7 robustes ; bande `filet` n=9 repliée niveau contexte, non
+      robuste. 220 tests verts.)*
 
 ### J45 — Étape B : croisement faille × force (`engine_v2.py`) ⬜
 
