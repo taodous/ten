@@ -1,0 +1,148 @@
+# V2 — Référence « joueur idéal » et matchup en deux étapes
+
+> **Nouvelle version majeure du projet.** La V1 (J0→J40, 190 tests verts, Phases
+> 0→3 + Phase 5 rigueur statistique) est **finalisée et gelée** : la V2 ne la
+> modifie pas, elle s'ajoute par-dessus. Fondement conceptuel : `ADR-008`.
+>
+> Convention identique à la V1 : un jalon = une unité de travail atomique `J*`,
+> avec critère de succès explicite et commit dédié. La numérotation V2 démarre à
+> **J41** pour ne pas entrer en collision avec l'historique V1.
+>
+> **Règle d'or héritée d'ADR-008** : `π*` et la population sont précalculés une
+> fois sur le pool complet et traités comme référence FIXE ; seuls X et Y sont
+> estimés par matchup.
+
+---
+
+## Objectif de la V2
+
+Passer d'un matchup en **confrontation directe** (X vs Y, V1) à un matchup en
+**deux étapes** : (A) diagnostiquer la faille de chaque joueur **dans l'absolu**
+par son écart à un joueur idéal `π*`, puis (B) croiser cette faille avec les
+forces spécifiques de l'adversaire. La valeur ajoutée est le **diagnostic absolu**
+— exploitable même hors matchup (fiche joueur autonome).
+
+---
+
+## Séquençage recommandé
+
+Les jalons sont ordonnés pour que **chaque brique soit validée seule avant d'être
+branchée** (même discipline qu'en V1). J41→J43 construisent et valident l'idéal
+sans toucher au moteur ; J44→J45 branchent le matchup deux-étapes ; J46→J47
+restituent et valident de bout en bout.
+
+---
+
+### J41 — Politique idéale `π*` (`src/models/ideal_player.py`, nouveau) ✅
+
+Construire la référence `π*(a|s)` par-dessus `V(a|s)` existant, **sans nouvel
+estimateur de valeur**.
+
+- [x] `build_ideal_policy(action_value_model, references, tau)` : pour chaque
+      contexte `s`, `π*(·|s) = softmax(V(a|s)/tau)` **restreint au support de
+      population** observé dans `s`.
+- [x] `tau` paramétrable ; défaut fini (idéal adouci, cf. ADR-008 §2.1 / §4).
+- [x] Précalcul **une seule fois** sur le pool (comme `MatchupReferences`), objet
+      sérialisable/réutilisable ; jamais recalculé par matchup.
+- [x] Restriction stricte au support observé (aucune action jamais jouée dans `s`).
+- [x] Tests : `π*` est une distribution valide (∑=1, ≥0) ; met plus de masse sur
+      les actions à haute `V(a|s)` ; `tau→0` tend vers l'argmax, `tau` grand vers
+      l'uniforme sur support ; support ⊆ support population.
+- **Critère de succès** : `π*` interrogeable sur service et échange, réaliste
+  (valeur moyenne dans l'enveloppe des politiques réelles, PAS le saut irréaliste
+  du MDP dur — critère anti-Newton/Aslam, ADR-008 §6.1).
+
+### J42 — Écart au joueur idéal `gap*` (`ideal_player.py`) ⬜
+
+- [ ] `ideal_gap(player_policy, ideal_policy, action_value_model, context)` :
+      `gap*_P(s) = V(π*|s) − V(π_P|s)`, par contexte.
+- [ ] Réutilise `π_p` (J7) et `V(a|s)` (J8/J19) ; anti-fuite préservée (X estimé
+      hors ses propres matchs, comme V1).
+- [ ] Agrégation par contexte avec **plancher `n≥30`** et **repli hiérarchique**
+      (ADR-005) — réutiliser le mécanisme existant, ne pas le réécrire.
+- [ ] Tests : `gap* ≥ 0` partout (non-circularité) ; `gap* = 0` quand `π_P` est
+      déjà concentrée sur les actions de plus haute `V(a|s)` ; discrimine un
+      joueur volontairement sous-optimal d'un joueur optimal (contrôle positif).
+- **Critère de succès** : `gap*` calculé par joueur **seul** (sans adversaire),
+  distribution sensée, réconcilie en moyenne avec le Shot_IQ par coup de la V1
+  (test de cohérence descendante, ADR-008 §6.4).
+
+### J43 — Fiche « failles absolues » d'un joueur (`ideal_player.py` + notebook) ⬜
+
+Livrable autonome, indépendant de tout matchup — utile en soi pour un coach.
+
+- [ ] `player_weakness_profile(player, ...)` : contextes triés par `gap*`
+      décroissant, chacun avec `n`, IC bootstrap, et annotation
+      robuste/à-confirmer (réutilise `bootstrap_edge_ci` de J35 sur `gap*`).
+- [ ] Notebook `05_ideal_player.ipynb` : `π*` + fiche failles d'un joueur réel,
+      exécutable de bout en bout.
+- **Critère de succès** : pour un joueur réel (p. ex. Federer), liste sourcée de
+  ses failles décisionnelles dans l'absolu, lisible sans référence à un adversaire.
+
+### J44 — Étape A du moteur deux-étapes (`src/matchup/engine_v2.py`, nouveau) ⬜
+
+Ne pas modifier `engine.py` (V1 gelé) : nouveau module qui l'étend.
+
+- [ ] `diagnose_absolute(model_Y, ideal, references)` : failles candidates de Y
+      via `gap*_Y(s)` sur tous les contextes (service + échange, moteur générique
+      J23 réutilisé), filtrées par plancher + repli.
+- [ ] Tests : sur deux `PlayerModel` synthétiques, les failles remontées
+      correspondent aux contextes où la politique est délibérément sous-optimale.
+- **Critère de succès** : diagnostic absolu de Y produit **sans référence à X**.
+
+### J45 — Étape B : croisement faille × force (`engine_v2.py`) ⬜
+
+- [ ] `confront_two_stage(model_X, model_Y, ideal, references)` : pour chaque
+      faille `gap*_Y(s)`, mesurer la force de X dans le contexte symétrique et
+      composer l'`edge` V2 = fonction de (`gap*_Y`, force de X).
+- [ ] Conserver le dé-biais population + ancrage figé (J40) et le bootstrap (J35)
+      sur l'`edge` V2 ; `edge_significant` propagé.
+- [ ] Bloc 3 miroir (`gap*_X` × force de Y).
+- [ ] **Test comparatif V1↔V2** : sur Djokovic vs Federer (400 matchs), la V2 ne
+      produit pas moins de constats robustes que la V1 (ADR-008 §6.3) ; documenter
+      les divergences d'`edge` et leur interprétation.
+- **Critère de succès** : listes exploit/risques V2 chiffrées, sourcées, au moins
+  aussi robustes que la V1, avec le diagnostic absolu explicite en amont.
+
+### J46 — Rapport deux-étapes (`src/matchup/report_v2.py`, nouveau) ⬜
+
+- [ ] Bloc 1 enrichi d'une sous-section **« Failles absolues de Y »** (sortie J43)
+      AVANT les zones d'exploitation, pour rendre le raisonnement en deux temps
+      lisible par le coach.
+- [ ] Blocs 2/3 : chaque assertion cite `gap*` (Y décide mal ici) ET la force de X
+      (X sait l'exploiter) — deux justifications, pas une.
+- [ ] Réutiliser la structure « constats robustes / tendances à confirmer » (ADR-007
+      §2 / J38) ; ne rien afficher sous plancher.
+- **Critère de succès** : rapport où on lit d'abord la faille absolue de Y, puis
+  pourquoi X est bien placé pour l'exploiter — chaque étape sourcée.
+
+### J47 — Démo V2 bout-en-bout (`notebooks/06_matchup_v2.ipynb`) ⬜
+
+- [ ] Pipeline complet : données → `π*` (précalculé une fois) → `PlayerModel` X/Y →
+      moteur deux-étapes → rapport V2, sur un matchup réel.
+- [ ] Comparaison côte à côte V1 vs V2 sur le même matchup (ce que la deuxième
+      étape ajoute).
+- **Critère de succès (MVP V2)** : rapport pré-match deux-étapes complet pour un
+  matchup réel, exécutable de bout en bout, comparé à la V1.
+
+---
+
+## Garde-fous transversaux (rappel ADR-008)
+
+- **Idéal réaliste** : `π*` ancré sur `V(a|s)` **shrinké**, restreint au support de
+  population, adouci par `τ` — jamais un argmax de comptages bruts (piège
+  Newton/Aslam §5.5).
+- **Référence figée** : `π*` et la population précalculés une fois, jamais
+  ré-estimés par matchup (sinon on aggrave la variance d'`edge`, EDGE_RELIABILITY).
+- **Même rigueur statistique que la V1** : plancher `n≥30`, repli hiérarchique,
+  IC bootstrap, séparation robuste/à-confirmer. `gap*` n'échappe à aucun de ces
+  filtres.
+
+## Backlog V2 (au-delà de J47)
+
+- [ ] **Idéal par archétype de style** : au lieu d'un `π*` unique de population,
+      un idéal conditionné au style (gros serveur / contreur / attaquant filet),
+      pour un benchmark plus juste. À n'ouvrir qu'après J47 stable (subdivise les
+      cellules → surveiller l'effet sur la significativité, ADR-007 §3).
+- [ ] **Vocabulaire coach (ex-J25→J31)** branché sur la sortie V2 (Wardlaw,
+      6 situations ITF/PTR, First 4 Shots) — toujours après stabilité significative.
