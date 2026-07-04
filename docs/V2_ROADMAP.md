@@ -149,14 +149,28 @@ Ne pas modifier `engine.py` (V1 gelé) : nouveau module qui l'étend.
       Federer (deuce/1er +2.4 pts, échange neutre +2.0 pts, robustes) ; Bloc 2 constat
       robuste = ad/2e T +10.4 pts, reste en « à confirmer » correctement annoté.)*
 
-### J47 — Démo V2 bout-en-bout (`notebooks/06_matchup_v2.ipynb`) ⬜
+### J47 — Démo V2 bout-en-bout (`notebooks/06_matchup_v2.ipynb`) ✅
 
-- [ ] Pipeline complet : données → `π*` (précalculé une fois) → `PlayerModel` X/Y →
-      moteur deux-étapes → rapport V2, sur un matchup réel.
-- [ ] Comparaison côte à côte V1 vs V2 sur le même matchup (ce que la deuxième
-      étape ajoute).
+- [x] Pipeline complet : données → `build_ideal_references` (`π*` service + échange,
+      précalculé une fois) → `build_player_model` X/Y → `confront_two_stage` →
+      `render_report_v2`, sur un matchup réel (Djokovic vs Federer). Étape A affichée
+      seule (failles absolues), puis étape B (croisement), puis rapport complet.
+- [x] Comparaison côte à côte V1 vs V2 : table des constats robustes par bloc +
+      section « ce que la 2e étape ajoute » (re-pondération par `gap*`, gate
+      `two_stage_robust`) — la V2 ne perd aucun constat robuste.
+- [x] Notebook exécutable de bout en bout (validé par nbconvert, 17 cellules,
+      `EXIT: 0`) ; sortie clé « V2 >= V1 sur tous les blocs : True ».
 - **Critère de succès (MVP V2)** : rapport pré-match deux-étapes complet pour un
-  matchup réel, exécutable de bout en bout, comparé à la V1.
+  matchup réel, exécutable de bout en bout, comparé à la V1. ✅
+      *(Réel, échantillon 1000 matchs : π* 4 contextes service / 19 échange ;
+      Djokovic vs Federer ; V2 conserve tous les constats robustes de la V1.)*
+
+---
+
+> **V2 COMPLÈTE (J41→J47).** Le matchup en deux étapes est livré de bout en bout :
+> `π*` / `gap*` (J41→J43), moteur deux-étapes `engine_v2` (J44→J45), rapport
+> `report_v2` (J46), démo notebook (J47). 230 tests verts. Suite : backlog V2
+> ci-dessous (idéal par archétype, vocabulaire coach) ou Phase 4 produit.
 
 ---
 
