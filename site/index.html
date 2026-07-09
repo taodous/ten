@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Matchup — Rapport tactique pré-match</title>
+<meta name="description" content="Analyse tactique pré-match tennis : profil décisionnel, zones d'exploitation et risques pour un matchup entre deux joueurs.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%23c8ff4d'/%3E%3Cpath d='M50 4 C 30 26, 30 74, 50 96' stroke='%230b0b0b' stroke-width='5' fill='none'/%3E%3Cpath d='M50 4 C 70 26, 70 74, 50 96' stroke='%230b0b0b' stroke-width='5' fill='none'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="bg-mesh" aria-hidden="true"></div>
+
+<div class="page">
+  <header class="hero">
+    <span class="hero-badge">Match Charting Project · Pré-match</span>
+    <h1 class="hero-title">Tactical<br><span>Matchup</span></h1>
+    <p class="hero-sub">
+      Sélectionnez un joueur préparé (X) et un adversaire (Y) pour générer le
+      rapport tactique pré-match : profil décisionnel de l'adversaire, zones
+      d'exploitation chiffrées, risques à gérer.
+    </p>
+  </header>
+
+  <section class="glass-panel selector" aria-label="Sélection du matchup">
+    <div class="selector-grid">
+      <div class="selector-field">
+        <label for="player-x">Joueur préparé (X)</label>
+        <select id="player-x"></select>
+      </div>
+      <button id="swap-btn" class="btn-icon" type="button" title="Inverser les joueurs" aria-label="Inverser les joueurs">⇄</button>
+      <div class="selector-field">
+        <label for="player-y">Adversaire (Y)</label>
+        <select id="player-y"></select>
+      </div>
+    </div>
+    <button id="generate-btn" class="btn-brutal btn-primary" type="button">Générer le rapport ▸</button>
+    <p id="selector-error" class="selector-error" role="alert"></p>
+  </section>
+
+  <section id="stat-strip" class="stat-strip" aria-label="Comparaison rapide"></section>
+
+  <main id="report-root" class="report-root" aria-live="polite"></main>
+
+  <footer class="site-footer">
+    <p>
+      Données : Match Charting Project (Jeff Sackmann) — licence CC-BY-NC-SA,
+      usage non commercial. 90 matchups précalculés, 10 joueurs. Pipeline :
+      <code>PlayerModel</code> → moteur matchup → rapport 3 blocs
+      (<code>src/matchup/report.py</code>). Chaque assertion est sourcée par sa
+      métrique et sa taille d'échantillon.
+    </p>
+  </footer>
+</div>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
